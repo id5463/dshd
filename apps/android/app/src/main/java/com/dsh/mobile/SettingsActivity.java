@@ -1,21 +1,18 @@
 package com.dsh.mobile;
 
+import android.app.Activity;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.view.View;
+import android.widget.Button;
+import android.widget.EditText;
 import android.widget.Toast;
 
-import androidx.appcompat.app.AppCompatActivity;
+public class SettingsActivity extends Activity {
 
-import com.google.android.material.button.MaterialButton;
-import com.google.android.material.textfield.TextInputEditText;
-
-public class SettingsActivity extends AppCompatActivity {
-
-    private TextInputEditText hostInput;
-    private TextInputEditText portInput;
-    private MaterialButton saveButton;
-    private MaterialButton scanQrButton;
+    private EditText hostInput;
+    private EditText portInput;
+    private Button saveButton;
     private SharedPreferences preferences;
 
     private static final String PREFS_NAME = "dsh_mobile_prefs";
@@ -27,30 +24,20 @@ public class SettingsActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_settings);
 
-        if (getSupportActionBar() != null) {
-            getSupportActionBar().setDisplayHomeAsUpEnabled(true);
-            getSupportActionBar().setTitle(R.string.settings);
-        }
+        setTitle("Settings");
 
         preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
 
         hostInput = findViewById(R.id.host_input);
         portInput = findViewById(R.id.port_input);
         saveButton = findViewById(R.id.save_button);
-        scanQrButton = findViewById(R.id.scan_qr_button);
 
-        // Load saved values
         String savedHost = preferences.getString(KEY_HOST, "127.0.0.1");
         int savedPort = preferences.getInt(KEY_PORT, 3080);
         hostInput.setText(savedHost);
         portInput.setText(String.valueOf(savedPort));
 
         saveButton.setOnClickListener(v -> saveSettings());
-
-        scanQrButton.setOnClickListener(v -> {
-            Toast.makeText(this, "QR Code scanning requires camera permission.\nPlease enter the connection details manually.",
-                    Toast.LENGTH_LONG).show();
-        });
     }
 
     private void saveSettings() {
@@ -79,13 +66,7 @@ public class SettingsActivity extends AppCompatActivity {
                 .putInt(KEY_PORT, port)
                 .apply();
 
-        Toast.makeText(this, "Settings saved. Please reconnect from the main menu.", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "Settings saved. Please reconnect.", Toast.LENGTH_SHORT).show();
         finish();
-    }
-
-    @Override
-    public boolean onSupportNavigateUp() {
-        finish();
-        return true;
     }
 }

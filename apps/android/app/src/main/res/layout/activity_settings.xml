@@ -2,7 +2,8 @@
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:padding="16dp">
+    android:padding="16dp"
+    android:background="#F5F5F5">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -12,83 +13,69 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="@string/host_label"
+            android:text="Host"
             android:textSize="14sp"
-            android:textColor="@color/text_secondary"
+            android:textColor="#666666"
             android:layout_marginBottom="4dp" />
 
-        <com.google.android.material.textfield.TextInputLayout
+        <EditText
+            android:id="@+id/host_input"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="16dp"
-            style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox">
-
-            <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/host_input"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:hint="@string/default_host"
-                android:inputType="text"
-                android:text="127.0.0.1" />
-        </com.google.android.material.textfield.TextInputLayout>
+            android:layout_height="48dp"
+            android:hint="127.0.0.1"
+            android:inputType="text"
+            android:text="127.0.0.1"
+            android:background="@drawable/edit_text_bg"
+            android:padding="8dp"
+            android:layout_marginBottom="16dp" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="@string/port_label"
+            android:text="Port"
             android:textSize="14sp"
-            android:textColor="@color/text_secondary"
+            android:textColor="#666666"
             android:layout_marginBottom="4dp" />
 
-        <com.google.android.material.textfield.TextInputLayout
+        <EditText
+            android:id="@+id/port_input"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="24dp"
-            style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox">
+            android:layout_height="48dp"
+            android:hint="3080"
+            android:inputType="number"
+            android:text="3080"
+            android:background="@drawable/edit_text_bg"
+            android:padding="8dp"
+            android:layout_marginBottom="24dp" />
 
-            <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/port_input"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:hint="@string/default_port"
-                android:inputType="number"
-                android:text="3080" />
-        </com.google.android.material.textfield.TextInputLayout>
-
-        <com.google.android.material.button.MaterialButton
+        <Button
             android:id="@+id/save_button"
             android:layout_width="match_parent"
             android:layout_height="48dp"
-            android:text="@string/save" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/scan_qr_button"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginTop="8dp"
-            android:text="@string/scan_qr"
-            style="@style/Widget.MaterialComponents.Button.OutlinedButton" />
+            android:text="Save"
+            android:background="#1A73E8"
+            android:textColor="#FFFFFF" />
 
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:background="@color/divider"
+            android:background="#E0E0E0"
             android:layout_marginVertical="24dp" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="@string/about"
+            android:text="About DSH Mobile"
             android:textSize="18sp"
-            android:textColor="@color/on_background"
+            android:textColor="#1C1B1F"
             android:layout_marginBottom="8dp" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="@string/version_info"
+            android:text="Version 1.0.0"
             android:textSize="14sp"
-            android:textColor="@color/text_secondary" />
+            android:textColor="#666666" />
 
         <TextView
             android:layout_width="wrap_content"
@@ -96,7 +83,7 @@
             android:layout_marginTop="8dp"
             android:text="DSH Mobile is a mobile client for DeepSeek Harness.\nConnect to any running DSH instance to use the agent harness from your mobile device."
             android:textSize="14sp"
-            android:textColor="@color/text_secondary"
+            android:textColor="#666666"
             android:lineSpacingExtra="4dp" />
     </LinearLayout>
 </ScrollView>
