@@ -272,80 +272,6 @@ function createWindow() {
 
   mainWindow.on('closed', () => { mainWindow = null })
 
-  function buildMenu() {
-    return Menu.buildFromTemplate([
-      {
-        label: t('menu_dsh'),
-        submenu: [
-          { label: t('menu_remote_connection'), accelerator: 'CmdOrCtrl+R', click: () => createConnectionWindow() },
-          { type: 'separator' },
-          { label: t('menu_restart_server'), accelerator: 'CmdOrCtrl+Shift+R', click: () => restartDsh() },
-          { type: 'separator' },
-          { label: t('menu_quit'), accelerator: 'CmdOrCtrl+Q', click: () => app.quit() },
-        ],
-      },
-      {
-        label: t('menu_edit'),
-        submenu: [
-          { role: 'undo', label: t('menu_undo') }, { role: 'redo', label: t('menu_redo') },
-          { type: 'separator' },
-          { role: 'cut', label: t('menu_cut') }, { role: 'copy', label: t('menu_copy') },
-          { role: 'paste', label: t('menu_paste') }, { role: 'selectAll', label: t('menu_select_all') },
-        ],
-      },
-      {
-        label: t('menu_view'),
-        submenu: [
-          { role: 'toggleDevTools', label: t('menu_devtools') },
-          { type: 'separator' },
-          { role: 'zoomIn', label: t('menu_zoom_in') }, { role: 'zoomOut', label: t('menu_zoom_out') },
-          { role: 'resetZoom', label: t('menu_reset_zoom') },
-          { type: 'separator' },
-          { role: 'togglefullscreen', label: t('menu_fullscreen') },
-        ],
-      },
-      {
-        label: t('menu_language'),
-        submenu: [
-          {
-            label: t('menu_lang_zh'), type: 'radio', checked: lang === 'zh',
-            click: () => { setLang('zh'); rebuildMenu() },
-          },
-          {
-            label: t('menu_lang_en'), type: 'radio', checked: lang === 'en',
-            click: () => { setLang('en'); rebuildMenu() },
-          },
-        ],
-      },
-      {
-        label: t('menu_help'),
-        submenu: [
-          {
-            label: t('menu_about'),
-            click: () => {
-              dialog.showMessageBox(mainWindow, {
-                type: 'info', title: t('about_title'),
-                message: t('about_message'), detail: t('about_detail'),
-              })
-            },
-          },
-        ],
-      },
-    ])
-  }
-
-  function rebuildMenu() {
-    Menu.setApplicationMenu(buildMenu())
-    if (tray) {
-      tray.setContextMenu(Menu.buildFromTemplate([
-        { label: t('tray_show'), click: () => { if (mainWindow) { mainWindow.show(); mainWindow.focus() } } },
-        { label: t('tray_remote'), click: () => createConnectionWindow() },
-        { type: 'separator' },
-        { label: t('tray_quit'), click: () => { isQuitting = true; app.quit() } },
-      ]))
-    }
-  }
-
   Menu.setApplicationMenu(buildMenu())
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -354,6 +280,80 @@ function createWindow() {
   })
 
   createTray()
+}
+
+function buildMenu() {
+  return Menu.buildFromTemplate([
+    {
+      label: t('menu_dsh'),
+      submenu: [
+        { label: t('menu_remote_connection'), accelerator: 'CmdOrCtrl+R', click: () => createConnectionWindow() },
+        { type: 'separator' },
+        { label: t('menu_restart_server'), accelerator: 'CmdOrCtrl+Shift+R', click: () => restartDsh() },
+        { type: 'separator' },
+        { label: t('menu_quit'), accelerator: 'CmdOrCtrl+Q', click: () => app.quit() },
+      ],
+    },
+    {
+      label: t('menu_edit'),
+      submenu: [
+        { role: 'undo', label: t('menu_undo') }, { role: 'redo', label: t('menu_redo') },
+        { type: 'separator' },
+        { role: 'cut', label: t('menu_cut') }, { role: 'copy', label: t('menu_copy') },
+        { role: 'paste', label: t('menu_paste') }, { role: 'selectAll', label: t('menu_select_all') },
+      ],
+    },
+    {
+      label: t('menu_view'),
+      submenu: [
+        { role: 'toggleDevTools', label: t('menu_devtools') },
+        { type: 'separator' },
+        { role: 'zoomIn', label: t('menu_zoom_in') }, { role: 'zoomOut', label: t('menu_zoom_out') },
+        { role: 'resetZoom', label: t('menu_reset_zoom') },
+        { type: 'separator' },
+        { role: 'togglefullscreen', label: t('menu_fullscreen') },
+      ],
+    },
+    {
+      label: t('menu_language'),
+      submenu: [
+        {
+          label: t('menu_lang_zh'), type: 'radio', checked: lang === 'zh',
+          click: () => { setLang('zh'); rebuildMenu() },
+        },
+        {
+          label: t('menu_lang_en'), type: 'radio', checked: lang === 'en',
+          click: () => { setLang('en'); rebuildMenu() },
+        },
+      ],
+    },
+    {
+      label: t('menu_help'),
+      submenu: [
+        {
+          label: t('menu_about'),
+          click: () => {
+            dialog.showMessageBox(mainWindow, {
+              type: 'info', title: t('about_title'),
+              message: t('about_message'), detail: t('about_detail'),
+            })
+          },
+        },
+      ],
+    },
+  ])
+}
+
+function rebuildMenu() {
+  Menu.setApplicationMenu(buildMenu())
+  if (tray) {
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: t('tray_show'), click: () => { if (mainWindow) { mainWindow.show(); mainWindow.focus() } } },
+      { label: t('tray_remote'), click: () => createConnectionWindow() },
+      { type: 'separator' },
+      { label: t('tray_quit'), click: () => { isQuitting = true; app.quit() } },
+    ]))
+  }
 }
 
 function createTray() {
