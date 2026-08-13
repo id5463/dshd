@@ -194,19 +194,7 @@ function startMDNS() {
   try {
     const mdns = require('multicast-dns')()
     const port = store.get('port')
-    // 获取实际 LAN IP（非 127.0.0.1）
-    const os = require('os')
-    const ifaces = os.networkInterfaces()
-    let lanIp = '127.0.0.1'
-    for (const name of Object.keys(ifaces)) {
-      for (const iface of ifaces[name]) {
-        if (iface.family === 'IPv4' && !iface.internal) {
-          lanIp = iface.address
-          break
-        }
-      }
-      if (lanIp !== '127.0.0.1') break
-    }
+    const lanIp = getLanIp()
     const name = 'DSH Desktop'
 
     function announce() {
@@ -247,6 +235,60 @@ function startPeerServer(port = 9000) {
     app.on('before-quit', () => { try { httpServer && httpServer.close() } catch(e) {} })
   } catch (err) {
     console.log('DSH Desktop: PeerJS server init failed:', err.message)
+  }
+}
+
+// ====== LAN 端口代理（让手机能连上 DSH） ======
+
+function getLanIp() {
+    const os = require('os')
+    const ifaces = os.networkInterfaces()
+    const prefer = ['WLAN', 'Wi-Fi', 'WiFi', '以太网', 'Ethernet']
+    // 先找 WiFi
+    for (const pref of prefer) {
+      for (const name of Object.keys(ifaces)) {
+        if (name.includes(pref)) {
+          for (const iface of ifaces[name]) {
+            if (iface.family === 'IPv4' && !iface.internal) {
+              // 跳过虚拟网卡（169.254.x.x 和 192.168.56.x 等）
+              if (iface.address.startsWith('169.254') || iface.address.startsWith('192.168.56')) continue
+              return iface.address
+            }
+          }
+        }
+      }
+    }
+    // 兜底：找第一个非 internal 的 IPv4
+    for (const name of Object.keys(ifaces)) {
+      for (const iface of ifaces[name]) {
+        if (iface.family === 'IPv4' && !iface.internal && !iface.address.startsWith('169.254') && !iface.address.startsWith('192.168.56')) {
+          return iface.address
+        }
+      }
+    }
+    return '127.0.0.1'
+  }
+
+function startLanProxy() {
+  try {
+    const lanIp = getLanIp()
+    if (lanIp === '127.0.0.1') return
+
+    const port = store.get('port')
+    const net = require('net')
+    const server = net.createServer((c) => {
+      const client = net.connect(port, '127.0.0.1', () => {
+        c.pipe(client).pipe(c)
+      })
+      client.on('error', () => c.end())
+      c.on('error', () => client.end())
+    })
+    server.listen(port, lanIp, () => {
+      console.log(`DSH Desktop: LAN proxy on ${lanIp}:${port}`)
+    })
+    app.on('before-quit', () => { try { server.close() } catch(e) {} })
+  } catch (err) {
+    console.log('DSH Desktop: LAN proxy failed:', err.message)
   }
 }
 
@@ -293,8 +335,20 @@ function waitForDsh(host, port, timeoutMs = 30000) {
 function startDshInBackground(host, port) {
   return new Promise((resolve, reject) => {
     const dshCmd = findDshCommand()
-    const args = ['--profile', 'web']
-    if (host !== '127.0.0.1') args.push('--host', host)
+    // 获取 LAN IP 用于绑定
+    const os = require('os')
+    const ifaces = os.networkInterfaces()
+    let lanIp = '127.0.0.1'
+    for (const name of Object.keys(ifaces)) {
+      for (const iface of ifaces[name]) {
+        if (iface.family === 'IPv4' && !iface.internal && !name.includes('VirtualBox') && !name.includes('VMware')) {
+          lanIp = iface.address
+          break
+        }
+      }
+      if (lanIp !== '127.0.0.1') break
+    }
+    const args = ['--profile', 'web', '--host', lanIp]
     if (port !== 3080) args.push('--port', String(port))
 
     console.log(`DSH Desktop: Starting "${dshCmd} ${args.join(' ')}"`)
@@ -341,22 +395,17 @@ function createConnectionWindow() {
     width: 480,
     height: 620,
     resizable: false,
-    title: 'DSH Desktop - Remote Connection',
+    title: t('conn_title'),
     webPreferences: { nodeIntegration: true, contextIsolation: false },
     parent: mainWindow,
   })
 
-  // 生成二维码，然后加载页面
-  generateQRDataURL(JSON.stringify({ peerId, url: localUrl })).then((qrDataUrl) => {
-    connWin.loadFile(path.join(__dirname, 'connection.html'), {
-      query: {
-        peerId,
-        lanUrl: localUrl,
-        qr: qrDataUrl || '',
-        lang,
-        signalPort: String(store.get('signalPort') || ''),
-      },
-    })
+  connWin.loadFile(path.join(__dirname, 'connection.html'), {
+    query: {
+      peerId,
+      lanUrl: localUrl,
+      lang,
+    },
   })
 }
 
@@ -507,6 +556,9 @@ function restartDsh() {
 app.whenReady().then(async () => {
   const host = store.get('host')
   const port = store.get('port')
+
+  // 启动 LAN 端口代理（让手机能连上 DSH）
+  startLanProxy()
 
   // 启动 mDNS 服务发现（手机自动发现桌面端）
   startMDNS()

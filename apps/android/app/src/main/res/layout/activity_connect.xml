@@ -21,141 +21,72 @@
             android:text="DSH Mobile"
             android:textSize="28sp"
             android:textColor="#FFFFFF"
-            android:textStyle="bold"
-            android:layout_marginBottom="4dp" />
+            android:textStyle="bold" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Connect to your desktop"
+            android:text="连接到桌面端"
             android:textSize="14sp"
             android:textColor="#a0a0b0"
-            android:layout_marginBottom="32dp" />
-
-        <!-- 连接码输入 -->
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Connection Code"
-            android:textSize="13sp"
-            android:textColor="#1a73e8"
-            android:layout_marginBottom="8dp" />
+            android:layout_marginBottom="24dp" />
 
         <EditText
-            android:id="@+id/code_input"
+            android:id="@+id/lan_host_input"
             android:layout_width="match_parent"
-            android:layout_height="52dp"
-            android:hint="dsh-XXXX"
+            android:layout_height="48dp"
+            android:hint="IP地址"
             android:inputType="text"
-            android:gravity="center"
-            android:textSize="22sp"
-            android:textColor="#1a73e8"
+            android:textSize="16sp"
+            android:textColor="#e0e0e0"
             android:textColorHint="#555"
             android:background="#0f3460"
             android:padding="8dp"
-            android:letterSpacing="0.1"
-            android:maxLength="12"
-            android:fontFamily="monospace" />
+            android:gravity="center" />
 
-        <Button
-            android:id="@+id/connect_button"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginTop="16dp"
-            android:text="Connect"
-            android:textSize="16sp"
-            android:textColor="#FFFFFF"
-            android:background="#1a73e8" />
-
-        <!-- 扫码按钮 -->
-        <Button
-            android:id="@+id/scan_qr_button"
+        <EditText
+            android:id="@+id/lan_port_input"
             android:layout_width="match_parent"
             android:layout_height="48dp"
             android:layout_marginTop="8dp"
-            android:text="@string/scan_qr"
+            android:hint="端口"
+            android:inputType="number"
             android:textSize="16sp"
-            android:textColor="#1a73e8"
-            android:background="#0f3460" />
-
-        <!-- 状态 -->
-        <TextView
-            android:id="@+id/status_text"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="24dp"
-            android:text=""
-            android:textSize="13sp"
-            android:textColor="#a0a0b0"
-            android:gravity="center" />
-
-        <!-- 局域网连接 -->
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:background="#333"
-            android:layout_marginVertical="24dp" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Or connect via LAN"
-            android:textSize="14sp"
-            android:textColor="#a0a0b0"
-            android:layout_marginBottom="12dp" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="center">
-
-            <EditText
-                android:id="@+id/lan_host_input"
-                android:layout_width="0dp"
-                android:layout_height="48dp"
-                android:layout_weight="1"
-                android:hint="192.168.1.100"
-                android:inputType="text"
-                android:textSize="14sp"
-                android:textColor="#e0e0e0"
-                android:textColorHint="#555"
-                android:background="#0f3460"
-                android:padding="8dp"
-                android:layout_marginRight="8dp" />
-
-            <EditText
-                android:id="@+id/lan_port_input"
-                android:layout_width="72dp"
-                android:layout_height="48dp"
-                android:hint="3080"
-                android:inputType="number"
-                android:textSize="14sp"
-                android:textColor="#e0e0e0"
-                android:textColorHint="#555"
-                android:background="#0f3460"
-                android:padding="8dp"
-                android:gravity="center" />
-        </LinearLayout>
+            android:textColor="#e0e0e0"
+            android:textColorHint="#555"
+            android:background="#0f3460"
+            android:padding="8dp"
+            android:gravity="center"
+            android:text="3080" />
 
         <Button
             android:id="@+id/lan_connect_button"
             android:layout_width="match_parent"
             android:layout_height="48dp"
-            android:layout_marginTop="8dp"
-            android:text="@string/lan_connect"
+            android:layout_marginTop="16dp"
+            android:text="连接"
             android:textSize="16sp"
             android:textColor="#FFFFFF"
             android:background="#00BFA5" />
 
         <Button
-            android:id="@+id/auto_discover_button"
+            android:id="@+id/scan_qr_button"
             android:layout_width="match_parent"
             android:layout_height="48dp"
             android:layout_marginTop="8dp"
-            android:text="自动发现"
+            android:text="扫描二维码"
             android:textSize="16sp"
-            android:textColor="#FFFFFF"
-            android:background="#1a73e8" />
+            android:textColor="#1a73e8"
+            android:background="#0f3460" />
+
+        <TextView
+            android:id="@+id/status_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text=""
+            android:textSize="13sp"
+            android:textColor="#a0a0b0"
+            android:gravity="center" />
     </LinearLayout>
 </LinearLayout>

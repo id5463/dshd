@@ -27,7 +27,12 @@ public class MDNSDiscover {
 
     public MDNSDiscover(Context context) {
         this.context = context;
-        this.nsdManager = (NsdManager) context.getSystemService(Context.NSD_SERVICE);
+        try {
+            this.nsdManager = (NsdManager) context.getSystemService(Context.NSD_SERVICE);
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to get NsdManager: " + e.getMessage());
+            this.nsdManager = null;
+        }
     }
 
     public void setListener(DiscoveryListener listener) {
@@ -39,6 +44,10 @@ public class MDNSDiscover {
      */
     public void startDiscovery() {
         if (discovering) return;
+        if (nsdManager == null) {
+            if (listener != null) listener.onError("Device does not support mDNS discovery");
+            return;
+        }
         discovering = true;
 
         resolveListener = new NsdManager.ResolveListener() {
@@ -100,7 +109,13 @@ public class MDNSDiscover {
             }
         };
 
-        nsdManager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discoveryListener);
+        try {
+            nsdManager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discoveryListener);
+        } catch (Exception e) {
+            Log.e(TAG, "Start discovery exception: " + e.getMessage());
+            discovering = false;
+            if (listener != null) listener.onError("Discover failed: " + e.getMessage());
+        }
     }
 
     /**

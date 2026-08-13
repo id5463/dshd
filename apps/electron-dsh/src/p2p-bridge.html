@@ -1,78 +1,110 @@
 <!DOCTYPE html>
 <html><head><meta charset="utf-8"></head><body>
 <script>
-// simple-peer P2P 桥接 - 不需要外部信令服务器
+// P2P 桥接 - 通过 MQTT (EMQX 公共 broker) 交换信令
 const { ipcRenderer } = require('electron')
 const SimplePeer = require('simple-peer')
 
+// 使用浏览器版本的 mqtt.js（避免 Node.js 模块兼容问题）
+const mqtt = require('I:\\deepseek-harness\\apps\\electron-dsh\\node_modules\\mqtt\\dist\\mqtt.min.js')
+
+const peerId = 'dsh-' + Math.random().toString(36).substring(2, 6).toUpperCase()
+const MQTT_URL = 'wss://broker.emqx.io:8084/mqtt'
+const TOPIC_SIGNAL = 'dsh/signal/' + peerId
+const TOPIC_ANSWER = 'dsh/signal/' + peerId + '/answer'
+
 let peer = null
-let connections = {}
-let peerId = null
+let mqttClient = null
+let connected = false
 
-function initPeer() {
-  peerId = 'dsh-' + Math.random().toString(36).substring(2, 6).toUpperCase()
-  console.log('P2P: Creating initiator:', peerId)
+function init() {
+  console.log('P2P: Connecting to MQTT broker...')
+  mqttClient = mqtt.connect(MQTT_URL)
 
-  peer = new SimplePeer({
-    initiator: true,
-    trickle: false,
-    config: {
-      iceServers: [
-        { urls: 'stun:stun.l.google.com:19302' },
-        { urls: 'stun:stun1.l.google.com:19302' },
-      ],
-    },
+  mqttClient.on('connect', () => {
+    console.log('P2P: MQTT connected, peer ID:', peerId)
+
+    // 订阅 answer 主题（等手机回复）
+    mqttClient.subscribe(TOPIC_ANSWER, (err) => {
+      if (err) { console.error('P2P: Subscribe error:', err); return }
+      console.log('P2P: Subscribed to', TOPIC_ANSWER)
+      ipcRenderer.send('p2p-ready', peerId)
+    })
+
+    // 创建 simple-peer 发起方
+    peer = new SimplePeer({
+      initiator: true,
+      trickle: false,
+      config: {
+        iceServers: [
+          { urls: 'stun:stun.l.google.com:19302' },
+          { urls: 'stun:stun1.l.google.com:19302' },
+        ],
+      },
+    })
+
+    peer.on('signal', (data) => {
+      // 把 SDP offer 通过 MQTT 发布
+      const msg = JSON.stringify({ type: 'offer', data: data })
+      mqttClient.publish(TOPIC_SIGNAL, msg)
+      console.log('P2P: Offer published to', TOPIC_SIGNAL)
+    })
+
+    peer.on('connect', () => {
+      console.log('P2P: Connected!')
+      connected = true
+      ipcRenderer.send('p2p-connection', { peerId, type: 'incoming' })
+    })
+
+    peer.on('data', (data) => {
+      try {
+        const msg = JSON.parse(data.toString())
+        if (msg.type === 'http-request') {
+          ipcRenderer.send('p2p-http-request', {
+            requestId: msg.requestId, method: msg.method,
+            path: msg.path, headers: msg.headers, body: msg.body,
+          })
+        }
+      } catch (e) { console.error('P2P: Invalid message:', e) }
+    })
+
+    peer.on('error', (err) => {
+      console.error('P2P: Error:', err.message)
+      ipcRenderer.send('p2p-error', err.message)
+    })
+
+    peer.on('close', () => {
+      console.log('P2P: Closed')
+      connected = false
+      ipcRenderer.send('p2p-disconnected', peerId)
+    })
   })
 
-  peer.on('signal', (data) => {
-    // SDP offer/answer/candidate 就绪，发送给主进程
-    ipcRenderer.send('p2p-signal', JSON.stringify(data))
+  // 收到 MQTT 消息（手机发来的 SDP answer）
+  mqttClient.on('message', (topic, message) => {
+    if (topic === TOPIC_ANSWER) {
+      try {
+        const msg = JSON.parse(message.toString())
+        if (msg.type === 'answer' && peer) {
+          peer.signal(msg.data)
+          console.log('P2P: Answer received')
+        }
+      } catch (e) { console.error('P2P: Invalid answer:', e) }
+    }
   })
 
-  peer.on('connect', () => {
-    console.log('P2P: Connected!')
-    ipcRenderer.send('p2p-connection', { peerId, type: 'incoming' })
-  })
-
-  peer.on('data', (data) => {
-    try {
-      const msg = JSON.parse(data.toString())
-      if (msg.type === 'http-request') {
-        ipcRenderer.send('p2p-http-request', {
-          requestId: msg.requestId,
-          method: msg.method,
-          path: msg.path,
-          headers: msg.headers,
-          body: msg.body,
-        })
-      }
-    } catch (e) { console.error('P2P: Invalid message:', e) }
-  })
-
-  peer.on('error', (err) => {
-    console.error('P2P: Error:', err.message)
-    ipcRenderer.send('p2p-error', err.message)
-  })
-
-  peer.on('close', () => {
-    console.log('P2P: Closed')
-    ipcRenderer.send('p2p-disconnected', peerId)
+  mqttClient.on('error', (err) => {
+    console.error('P2P: MQTT error:', err.message)
+    ipcRenderer.send('p2p-error', 'MQTT: ' + err.message)
   })
 }
 
-// 接收来自主进程的信令数据（SDP answer）
-ipcRenderer.on('p2p-signal-remote', (event, data) => {
-  if (peer) {
-    peer.signal(JSON.parse(data))
-  }
-})
-
-// 接收来自主进程的 HTTP 响应
+// 接收 HTTP 响应并发送回手机
 ipcRenderer.on('p2p-http-response', (event, { requestId, status, headers, body }) => {
-  if (peer) {
+  if (peer && connected) {
     peer.send(JSON.stringify({ type: 'http-response', requestId, status, headers, body }))
   }
 })
 
-initPeer()
+init()
 </script></body></html>

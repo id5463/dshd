@@ -141,17 +141,10 @@ public class P2PConnectionManager {
         p2pWebView.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
-                // 从连接码中解析桌面端 IP 和信令端口
-                // 格式: dsh-XXXX 或 IP:PORT:SignalPort
-                String[] parts = desktopPeerId.split(":");
-                String ip = parts.length >= 2 ? parts[0] : "192.168.0.112";
-                String dshPort = parts.length >= 2 ? parts[1] : "3080";
-                String sigPort = parts.length >= 3 ? parts[2] : "61293";
-
-                // 调用 JS 初始化连接
+                // 通过 MQTT 连接桌面端，desktopPeerId 就是连接码 dsh-XXXX
                 view.evaluateJavascript(
-                    "initConnection('" + ip + "'," + dshPort + "," + sigPort + ");", null);
-                Log.d(TAG, "P2P: initConnection('" + ip + "'," + dshPort + "," + sigPort + ")");
+                    "connectToDesktop('" + desktopPeerId + "');", null);
+                Log.d(TAG, "P2P: connectToDesktop('" + desktopPeerId + "')");
             }
         });
 
