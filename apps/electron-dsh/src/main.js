@@ -4,6 +4,7 @@ const { spawn } = require('child_process')
 const http = require('http')
 const Store = require('electron-store')
 const QRCode = require('qrcode')
+const { locales, defaultLocale } = require('./locale.js')
 
 const store = new Store({
   defaults: {
@@ -12,8 +13,13 @@ const store = new Store({
     windowBounds: { width: 1200, height: 800 },
     autoStartDsh: true,
     peerId: 'dsh-' + Math.random().toString(36).substring(2, 6).toUpperCase(),
+    lang: defaultLocale,
   },
 })
+
+let lang = store.get('lang')
+function t(key) { return (locales[lang] || locales.zh)[key] || key }
+function setLang(l) { lang = l; store.set('lang', l) }
 
 let mainWindow = null
 let p2pBridge = null
@@ -213,81 +219,20 @@ function createConnectionWindow() {
     height: 620,
     resizable: false,
     title: 'DSH Desktop - Remote Connection',
-    webPreferences: { nodeIntegration: false, contextIsolation: true },
+    webPreferences: { nodeIntegration: true, contextIsolation: false },
     parent: mainWindow,
   })
 
-  // 生成二维码
+  // 生成二维码，然后加载页面
   generateQRDataURL(JSON.stringify({ peerId, url: localUrl })).then((qrDataUrl) => {
-    connWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(`
-<!DOCTYPE html>
-<html>
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<style>
-  * { margin: 0; padding: 0; box-sizing: border-box; }
-  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-         background: #1a1a2e; color: #e0e0e0; display: flex; justify-content: center; padding: 24px; }
-  .card { background: #16213e; border-radius: 12px; padding: 32px; max-width: 420px; width: 100%; text-align: center; }
-  h1 { font-size: 20px; margin-bottom: 8px; color: #fff; }
-  .subtitle { font-size: 13px; color: #a0a0b0; margin-bottom: 24px; }
-  .code-box { background: #0f3460; border-radius: 8px; padding: 16px; margin-bottom: 20px; }
-  .code { font-size: 32px; font-weight: 700; letter-spacing: 4px; color: #1a73e8; font-family: monospace; }
-  .hint { font-size: 11px; color: #666; margin-top: 8px; }
-  .qr { margin: 16px auto; width: 200px; height: 200px; background: #fff; border-radius: 8px; padding: 8px; display: flex; align-items: center; justify-content: center; }
-  .qr img { width: 100%; height: 100%; }
-  .lan-info { background: #1a1a2e; border-radius: 6px; padding: 12px; margin-top: 16px; font-size: 12px; }
-  .lan-info dt { color: #1a73e8; font-weight: 600; margin-top: 8px; }
-  .lan-info dt:first-child { margin-top: 0; }
-  .lan-info dd { color: #a0a0b0; margin-left: 0; margin-top: 2px; word-break: break-all; }
-  .status { margin-top: 16px; padding: 8px; border-radius: 6px; font-size: 13px; }
-  .status.online { background: #1b5e20; color: #81c784; }
-  .status.offline { background: #b71c1c; color: #ef9a9a; }
-</style></head>
-<body>
-  <div class="card">
-    <h1>手机远程连接</h1>
-    <p class="subtitle">在 DSH Mobile App 中输入连接码，或扫描二维码</p>
-
-    <div class="code-box">
-      <div class="code" id="peerCode">${peerId}</div>
-      <div class="hint">在手机上输入此连接码</div>
-    </div>
-
-    <div class="qr">
-      <img src="${qrDataUrl || ''}" alt="QR Code">
-    </div>
-    <div class="hint">或用手机扫描二维码</div>
-
-    <div class="lan-info">
-      <dt>📡 局域网连接</dt>
-      <dd>${localUrl}</dd>
-      <dt>🔗 P2P 连接码</dt>
-      <dd><b>${peerId}</b></dd>
-      <dt>📱 已连接设备</dt>
-      <dd id="phoneCount">0 台</dd>
-    </div>
-
-    <div class="status offline" id="statusBar">
-      ⚪ 等待手机连接…
-    </div>
-  </div>
-  <script>
-    const { ipcRenderer } = require('electron')
-    ipcRenderer.on('p2p-status', (event, { peerId, connected }) => {
-      document.getElementById('peerCode').textContent = peerId
-      document.getElementById('phoneCount').textContent = connected.length + ' 台'
-      const bar = document.getElementById('statusBar')
-      if (connected.length > 0) {
-        bar.className = 'status online'
-        bar.innerHTML = '🟢 已连接 ' + connected.length + ' 台设备: ' + connected.join(', ')
-      } else {
-        bar.className = 'status offline'
-        bar.innerHTML = '⚪ 等待手机连接…'
-      }
+    connWin.loadFile(path.join(__dirname, 'connection.html'), {
+      query: {
+        peerId,
+        lanUrl: localUrl,
+        qr: qrDataUrl || '',
+        lang,
+      },
     })
-  </script>
-</body>
-</html>`)})
   })
 }
 
@@ -327,61 +272,81 @@ function createWindow() {
 
   mainWindow.on('closed', () => { mainWindow = null })
 
-  const menuTemplate = [
-    {
-      label: 'DSH Desktop',
-      submenu: [
-        {
-          label: 'Remote Connection...',
-          accelerator: 'CmdOrCtrl+R',
-          click: () => createConnectionWindow(),
-        },
-        { type: 'separator' },
-        {
-          label: 'Restart DSH Server',
-          accelerator: 'CmdOrCtrl+Shift+R',
-          click: () => restartDsh(),
-        },
-        { type: 'separator' },
-        { label: 'Quit', accelerator: 'CmdOrCtrl+Q', click: () => app.quit() },
-      ],
-    },
-    {
-      label: 'Edit',
-      submenu: [
-        { role: 'undo' }, { role: 'redo' },
-        { type: 'separator' },
-        { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' },
-      ],
-    },
-    {
-      label: 'View',
-      submenu: [
-        { role: 'toggleDevTools' },
-        { type: 'separator' },
-        { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'resetZoom' },
-        { type: 'separator' },
-        { role: 'togglefullscreen' },
-      ],
-    },
-    {
-      label: 'Help',
-      submenu: [
-        {
-          label: 'About DSH Desktop',
-          click: () => {
-            dialog.showMessageBox(mainWindow, {
-              type: 'info',
-              title: 'About DSH Desktop',
-              message: 'DSH Desktop v1.0.0',
-              detail: 'DeepSeek Harness Desktop GUI\n\nPeerJS-based remote connection supported.\nConnect via DSH Mobile app using the connection code.',
-            })
+  function buildMenu() {
+    return Menu.buildFromTemplate([
+      {
+        label: t('menu_dsh'),
+        submenu: [
+          { label: t('menu_remote_connection'), accelerator: 'CmdOrCtrl+R', click: () => createConnectionWindow() },
+          { type: 'separator' },
+          { label: t('menu_restart_server'), accelerator: 'CmdOrCtrl+Shift+R', click: () => restartDsh() },
+          { type: 'separator' },
+          { label: t('menu_quit'), accelerator: 'CmdOrCtrl+Q', click: () => app.quit() },
+        ],
+      },
+      {
+        label: t('menu_edit'),
+        submenu: [
+          { role: 'undo', label: t('menu_undo') }, { role: 'redo', label: t('menu_redo') },
+          { type: 'separator' },
+          { role: 'cut', label: t('menu_cut') }, { role: 'copy', label: t('menu_copy') },
+          { role: 'paste', label: t('menu_paste') }, { role: 'selectAll', label: t('menu_select_all') },
+        ],
+      },
+      {
+        label: t('menu_view'),
+        submenu: [
+          { role: 'toggleDevTools', label: t('menu_devtools') },
+          { type: 'separator' },
+          { role: 'zoomIn', label: t('menu_zoom_in') }, { role: 'zoomOut', label: t('menu_zoom_out') },
+          { role: 'resetZoom', label: t('menu_reset_zoom') },
+          { type: 'separator' },
+          { role: 'togglefullscreen', label: t('menu_fullscreen') },
+        ],
+      },
+      {
+        label: t('menu_language'),
+        submenu: [
+          {
+            label: t('menu_lang_zh'), type: 'radio', checked: lang === 'zh',
+            click: () => { setLang('zh'); rebuildMenu() },
           },
-        },
-      ],
-    },
-  ]
-  Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate))
+          {
+            label: t('menu_lang_en'), type: 'radio', checked: lang === 'en',
+            click: () => { setLang('en'); rebuildMenu() },
+          },
+        ],
+      },
+      {
+        label: t('menu_help'),
+        submenu: [
+          {
+            label: t('menu_about'),
+            click: () => {
+              dialog.showMessageBox(mainWindow, {
+                type: 'info', title: t('about_title'),
+                message: t('about_message'), detail: t('about_detail'),
+              })
+            },
+          },
+        ],
+      },
+    ])
+  }
+
+  function rebuildMenu() {
+    Menu.setApplicationMenu(buildMenu())
+    if (tray) {
+      tray.setContextMenu(Menu.buildFromTemplate([
+        { label: t('tray_show'), click: () => { if (mainWindow) { mainWindow.show(); mainWindow.focus() } } },
+        { label: t('tray_remote'), click: () => createConnectionWindow() },
+        { type: 'separator' },
+        { label: t('tray_quit'), click: () => { isQuitting = true; app.quit() } },
+      ]))
+    }
+  }
+
+  Menu.setApplicationMenu(buildMenu())
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url)
@@ -393,13 +358,8 @@ function createWindow() {
 
 function createTray() {
   tray = new Tray(nativeImage.createEmpty())
-  tray.setToolTip('DSH Desktop')
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Show Window', click: () => { if (mainWindow) { mainWindow.show(); mainWindow.focus() } } },
-    { label: 'Remote Connection...', click: () => createConnectionWindow() },
-    { type: 'separator' },
-    { label: 'Quit', click: () => { isQuitting = true; app.quit() } },
-  ]))
+  tray.setToolTip(t('app_title'))
+  rebuildMenu()
   tray.on('double-click', () => { if (mainWindow) { mainWindow.show(); mainWindow.focus() } })
 }
 

@@ -2,24 +2,40 @@
 <resources>
     <string name="app_name">DSH Mobile</string>
     <string name="app_description">DeepSeek Harness Mobile Client</string>
-    <string name="settings">Settings</string>
-    <string name="host_label">Host</string>
-    <string name="port_label">Port</string>
-    <string name="connect">Connect</string>
-    <string name="disconnect">Disconnect</string>
-    <string name="reconnect">Reconnect</string>
-    <string name="connecting">Connecting…</string>
-    <string name="connected">Connected</string>
-    <string name="disconnected">Disconnected</string>
-    <string name="connection_error">Connection error</string>
-    <string name="connection_timeout">Connection timeout</string>
-    <string name="save">Save</string>
-    <string name="cancel">Cancel</string>
+    <string name="settings">设置</string>
+    <string name="host_label">主机地址</string>
+    <string name="port_label">端口</string>
+    <string name="connect">连接</string>
+    <string name="disconnect">断开</string>
+    <string name="reconnect">重新连接</string>
+    <string name="connecting">连接中…</string>
+    <string name="connected">已连接</string>
+    <string name="disconnected">已断开</string>
+    <string name="connection_error">连接错误</string>
+    <string name="connection_timeout">连接超时</string>
+    <string name="save">保存</string>
+    <string name="cancel">取消</string>
     <string name="default_host">127.0.0.1</string>
     <string name="default_port">3080</string>
-    <string name="scan_qr">Scan QR Code</string>
-    <string name="about">About DSH Mobile</string>
-    <string name="version_info">Version 1.0.0</string>
-    <string name="refresh">Refresh</string>
-    <string name="open_in_browser">Open in Browser</string>
+    <string name="scan_qr">扫描二维码</string>
+    <string name="about">关于 DSH Mobile</string>
+    <string name="version_info">版本 1.0.0</string>
+    <string name="refresh">刷新</string>
+    <string name="open_in_browser">在浏览器中打开</string>
+
+    <!-- 连接界面 -->
+    <string name="connect_title">连接桌面端</string>
+    <string name="connect_subtitle">输入桌面端显示的连接码，或通过局域网直连</string>
+    <string name="code_label">连接码</string>
+    <string name="code_hint">dsh-XXXX</string>
+    <string name="p2p_connect">P2P 连接</string>
+    <string name="lan_connect">局域网连接</string>
+    <string name="auto_connecting">自动连接中…</string>
+    <string name="proxy_ready">代理就绪</string>
+
+    <!-- 弹窗菜单 -->
+    <string name="menu_reload">重新加载</string>
+    <string name="menu_new_connection">新建连接</string>
+    <string name="menu_open_browser">在浏览器中打开</string>
+    <string name="menu_disconnect">断开连接</string>
 </resources>

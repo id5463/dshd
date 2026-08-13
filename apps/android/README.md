@@ -1,68 +1,112 @@
-# DSH Mobile — Android Client for DeepSeek Harness
+# DSH Mobile — DeepSeek Harness 手机版
 
-A native Android WebView wrapper for the DeepSeek Harness Web UI, providing a mobile-optimized experience.
+Android 原生 App，通过 WebView 或 P2P 远程连接访问 DeepSeek Harness。
 
-## Features
+---
 
-- **WebView-based UI**: Full DeepSeek Harness Web UI inside a native Android app
-- **Connection Management**: Connect to any DSH instance by host/port
-- **Offline Detection**: Automatic connection status feedback
-- **Navigation Drawer**: Quick access to connect, disconnect, refresh, and settings
-- **Settings Persistence**: Save connection details for quick reconnection
-- **Dark Mode Support**: Follows system dark mode settings
-- **JavaScript Bridge**: Native APIs available from the web UI
+## 安装
 
-## Building
-
-### Prerequisites
-
-- Android SDK (API 33 recommended)
-- JDK 17
-- Gradle 8.12 (bundled wrapper)
-
-### Build Commands
+### 方法一：USB 安装（推荐）
 
 ```bash
-# Debug build
+adb install apps/android/build/apk/app-debug.apk
+```
+
+### 方法二：复制 APK 到手机安装
+
+直接复制 `apps/android/build/apk/app-debug.apk` 到手机上，点击安装。
+
+---
+
+## 使用说明
+
+### 首次使用
+
+打开 App 后进入连接界面，选择连接方式：
+
+| 方式 | 适用场景 | 操作 |
+|------|---------|------|
+| **P2P 连接码** | 手机不在同一 WiFi（4G/5G） | 输入桌面端显示的连接码 `dsh-XXXX`，点击 P2P 连接 |
+| **局域网直连** | 手机和电脑在同一 WiFi | 输入电脑的局域网 IP 和端口（默认 3080） |
+| **扫码连接** | 有摄像头 | 扫描桌面端远程连接面板的二维码 |
+
+### 连接成功后
+
+- 自动进入 DSH Web UI 界面
+- 所有操作和浏览器上一样
+- 顶部状态栏显示连接状态
+- 左上角菜单按钮提供：重新加载、新建连接、断开等操作
+
+### 自动重连
+
+P2P 连接码会保存在手机上，下次打开 App 自动重连，无需再次输入。
+
+---
+
+## 连接原理
+
+### P2P 远程连接
+
+```
+手机 App ── PeerJS 信令服务器 (0.peerjs.com) ── 桌面端
+    │                                                   │
+    │  信令服务器交换 SDP 后，建立 P2P 数据通道           │
+    │══════════════ WebRTC 数据通道 ════════════════════│
+    │                                                   │
+    │  HTTP 请求 ──────────→  代理到 localhost:3080      │
+    │  ←── HTTP 响应 ──────  返回结果                    │
+```
+
+- 连接建立后，数据走 P2P 直连，不经过中间服务器
+- 使用 Google 公共 STUN 服务器进行 NAT 穿透
+- 不需要公网 IP，不需要端口转发
+
+### 局域网直连
+
+手机直接通过 HTTP 访问电脑的 DSH 服务，和浏览器打开一样。
+
+---
+
+## 目录结构
+
+```
+apps/android/
+├── app/src/main/java/com/dsh/mobile/
+│   ├── MainActivity.java          # 主界面（WebView）
+│   ├── ConnectActivity.java       # 连接界面（输入码 + 扫码 + LAN）
+│   ├── P2PConnectionManager.java  # P2P 连接管理器 + 本地 HTTP 代理
+│   ├── SettingsActivity.java      # 设置页面
+│   ├── WebAppInterface.java       # JavaScript 桥接
+│   └── ConnectionManager.java     # 连接状态管理
+├── app/src/main/res/
+│   ├── layout/                    # 布局文件
+│   ├── values/                    # 中文字符串
+│   ├── values-en/                 # 英文字符串
+│   └── ...
+├── build/apk/app-debug.apk        # 构建产物
+└── build-apk-aapt.ps1             # 构建脚本
+```
+
+---
+
+## 构建 APK
+
+```bash
 cd apps/android
-./gradlew assembleDebug
-
-# Release build
-./gradlew assembleRelease
-
-# Install on connected device
-./gradlew installDebug
+./build-apk-aapt.ps1
 ```
 
-### APK Location
+APK 输出：`build/apk/app-debug.apk`
 
-- Debug: `app/build/outputs/apk/debug/app-debug.apk`
-- Release: `app/build/outputs/apk/release/app-release-unsigned.apk`
+---
 
-## Usage
+## 常见问题
 
-1. Start DeepSeek Harness: `dsh --profile web`
-2. Open DSH Mobile on your Android device
-3. The app will auto-connect to `127.0.0.1:3080`
-4. For remote connections, go to Settings and enter the server's host/port
-5. Use the navigation drawer for quick actions
+**Q: P2P 连接不上？**
+A: 确保手机和电脑都能访问互联网（信令服务器需要）。连接建立后不需要网络。
 
-## Connection
+**Q: 扫码功能不能用？**
+A: 当前版本扫码功能已预留，部分设备可能需要安装二维码扫描应用。
 
-The app connects to the DSH Web UI through HTTP. For local development:
-- Emulator: Use `10.0.2.2:3080` (maps to host machine's localhost)
-- Physical device: Use the computer's LAN IP address shown when starting DSH
-
-## Architecture
-
-```
-app/src/main/java/com/dsh/mobile/
-├── MainActivity.java      # Main WebView activity
-├── SettingsActivity.java   # Connection settings
-├── ConnectionManager.java  # Connection state management
-└── WebAppInterface.java    # JavaScript bridge for native features
-```
-
-## License
-
-MIT
+**Q: 连接后页面空白？**
+A: 尝试点击左上角菜单 → 重新加载。如果持续失败，检查桌面端 DSH 是否正常运行。

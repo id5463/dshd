@@ -1,0 +1,15 @@
+App threw an error during load
+I:\deepseek-harness\apps\electron-dsh\src\main.js:290
+</html>`)})
+
+SyntaxError: missing ) after argument list
+    at wrapSafe (node:internal/modules/cjs/loader:1669:18)
+    at Module._compile (node:internal/modules/cjs/loader:1711:20)
+    at Module._extensions..js (node:internal/modules/cjs/loader:1904:10)
+    at Module.load (node:internal/modules/cjs/loader:1472:32)
+    at Module._load (node:internal/modules/cjs/loader:1289:12)
+    at c._load (node:electron/js2c/node_init:2:17950)
+    at TracingChannel.traceSync (node:diagnostics_channel:322:14)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:242:24)
+    at cjsLoader (node:internal/modules/esm/translators:270:5)
+    at ModuleWrap.<anonymous> (node:internal/modules/esm/translators:200:7)
