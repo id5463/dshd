@@ -188,6 +188,52 @@ async function generateQRDataURL(text) {
   }
 }
 
+// ====== mDNS 服务发现（让手机自动发现桌面端） ======
+
+function startMDNS() {
+  try {
+    const mdns = require('multicast-dns')()
+    const port = store.get('port')
+    // 获取实际 LAN IP（非 127.0.0.1）
+    const os = require('os')
+    const ifaces = os.networkInterfaces()
+    let lanIp = '127.0.0.1'
+    for (const name of Object.keys(ifaces)) {
+      for (const iface of ifaces[name]) {
+        if (iface.family === 'IPv4' && !iface.internal) {
+          lanIp = iface.address
+          break
+        }
+      }
+      if (lanIp !== '127.0.0.1') break
+    }
+    const name = 'DSH Desktop'
+
+    function announce() {
+      try {
+        mdns.response({
+          answers: [
+            { name: 'dsh-desktop.local', type: 'A', ttl: 300, data: lanIp },
+          ],
+          additionals: [
+            { name: '_dsh._tcp.local', type: 'PTR', ttl: 300, data: 'dsh-desktop._dsh._tcp.local' },
+            { name: 'dsh-desktop._dsh._tcp.local', type: 'SRV', ttl: 300, data: { priority: 10, weight: 0, port, target: 'dsh-desktop.local' } },
+            { name: 'dsh-desktop._dsh._tcp.local', type: 'TXT', ttl: 300, data: Buffer.from(`name=${name}`) },
+          ],
+        })
+      } catch(e) {}
+    }
+
+    announce()
+    const interval = setInterval(announce, 30000)
+    console.log(`DSH Desktop: mDNS advertising ${lanIp}:${port}`)
+
+    app.on('before-quit', () => { clearInterval(interval); try { mdns.destroy() } catch(e) {} })
+  } catch (err) {
+    console.log('DSH Desktop: mDNS init failed:', err.message)
+  }
+}
+
 // ====== 内置 PeerJS 信令服务器（嵌入在进程中，非独立进程） ======
 
 function startPeerServer(port = 9000) {
@@ -461,6 +507,9 @@ function restartDsh() {
 app.whenReady().then(async () => {
   const host = store.get('host')
   const port = store.get('port')
+
+  // 启动 mDNS 服务发现（手机自动发现桌面端）
+  startMDNS()
 
   // 启动 HTTP 信令端点（用于手机交换 SDP）
   startSignalEndpoint()

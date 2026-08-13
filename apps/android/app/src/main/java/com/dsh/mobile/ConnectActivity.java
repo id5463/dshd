@@ -19,8 +19,10 @@ public class ConnectActivity extends Activity {
     private EditText lanHostInput;
     private EditText lanPortInput;
     private Button lanConnectButton;
+    private Button autoDiscoverButton;
     private SharedPreferences preferences;
     private P2PConnectionManager p2pManager;
+    private MDNSDiscover mdnsDiscover;
 
     private static final String PREFS_NAME = "dsh_mobile_prefs";
     private static final String KEY_PEER_ID = "peer_id";
@@ -63,11 +65,49 @@ public class ConnectActivity extends Activity {
         // LAN 连接
         lanConnectButton.setOnClickListener(v -> connectViaLAN());
 
+        // 自动发现按钮
+        autoDiscoverButton = findViewById(R.id.auto_discover_button);
+        autoDiscoverButton.setOnClickListener(v -> startAutoDiscovery());
+
         // 检查是否有保存的 P2P 连接，尝试自动重连
         if (!savedPeerId.isEmpty()) {
             statusText.setText("Auto-connecting to " + savedPeerId + "…");
             connectViaP2P();
         }
+    }
+
+    private void startAutoDiscovery() {
+        statusText.setText("正在自动发现桌面端…");
+        autoDiscoverButton.setEnabled(false);
+
+        if (mdnsDiscover != null) mdnsDiscover.stopDiscovery();
+        mdnsDiscover = new MDNSDiscover(this);
+        mdnsDiscover.setListener(new MDNSDiscover.DiscoveryListener() {
+            @Override
+            public void onDesktopFound(String host, int port, String name) {
+                statusText.setText("发现: " + name + " (" + host + ":" + port + ")");
+                lanHostInput.setText(host);
+                lanPortInput.setText(String.valueOf(port));
+                autoDiscoverButton.setEnabled(true);
+                // 自动连接
+                connectViaLAN();
+            }
+
+            @Override
+            public void onError(String message) {
+                statusText.setText("发现失败: " + message);
+                autoDiscoverButton.setEnabled(true);
+            }
+        });
+        mdnsDiscover.startDiscovery();
+
+        // 10秒后超时
+        new android.os.Handler().postDelayed(() -> {
+            if (autoDiscoverButton != null) autoDiscoverButton.setEnabled(true);
+            if (statusText.getText().toString().contains("正在自动发现")) {
+                statusText.setText("未发现桌面端，请手动输入IP");
+            }
+        }, 10000);
     }
 
     private void scanQRCode() {

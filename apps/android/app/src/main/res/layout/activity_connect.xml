@@ -143,9 +143,19 @@
             android:layout_width="match_parent"
             android:layout_height="48dp"
             android:layout_marginTop="8dp"
-            android:text="Connect via LAN"
+            android:text="@string/lan_connect"
             android:textSize="16sp"
             android:textColor="#FFFFFF"
             android:background="#00BFA5" />
+
+        <Button
+            android:id="@+id/auto_discover_button"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="8dp"
+            android:text="自动发现"
+            android:textSize="16sp"
+            android:textColor="#FFFFFF"
+            android:background="#1a73e8" />
     </LinearLayout>
 </LinearLayout>
