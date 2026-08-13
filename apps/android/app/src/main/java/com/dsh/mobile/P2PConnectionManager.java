@@ -135,71 +135,28 @@ public class P2PConnectionManager {
         p2pWebView.getSettings().setJavaScriptEnabled(true);
         p2pWebView.getSettings().setDomStorageEnabled(true);
         p2pWebView.getSettings().setAllowFileAccess(true);
+        p2pWebView.getSettings().setAllowContentAccess(true);
         p2pWebView.addJavascriptInterface(new P2PBridge(), "P2PBridge");
 
-        // 加载 PeerJS 桥接页面
-        String html = generateP2PBridgeHtml();
-        p2pWebView.loadDataWithBaseURL("https://0.peerjs.com", html, "text/html", "UTF-8", null);
-        Log.d(TAG, "P2P WebView initialized");
-    }
+        p2pWebView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                // 从连接码中解析桌面端 IP 和信令端口
+                // 格式: dsh-XXXX 或 IP:PORT:SignalPort
+                String[] parts = desktopPeerId.split(":");
+                String ip = parts.length >= 2 ? parts[0] : "192.168.0.112";
+                String dshPort = parts.length >= 2 ? parts[1] : "3080";
+                String sigPort = parts.length >= 3 ? parts[2] : "61293";
 
-    private String generateP2PBridgeHtml() {
-        return "<!DOCTYPE html><html><head><meta charset='utf-8'>"
-            + "<script src='https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js'></script>"
-            + "</head><body><script>"
-            + "var peer = null;"
-            + "var conn = null;"
-            + "var pendingRequests = {};"
-            + "var requestId = 0;"
-            + "function initPeer() {"
-            + "  var myId = 'dsh-phone-' + Math.random().toString(36).substring(2, 6).toUpperCase();"
-            + "  peer = new Peer(myId, {"
-            + "    host: '0.peerjs.com', port: 443, secure: true,"
-            + "    config: { iceServers: [{ urls: '" + STUN_SERVER + "' }] }"
-            + "  });"
-            + "  peer.on('open', function(id) {"
-            + "    P2PBridge.onPeerReady(id);"
-            + "    console.log('Peer ready:', id);"
-            + "    conn = peer.connect('" + desktopPeerId + "', { reliable: true });"
-            + "    conn.on('open', function() {"
-            + "      P2PBridge.onConnected();"
-            + "      console.log('Data channel open');"
-            + "    });"
-            + "    conn.on('data', function(data) {"
-            + "      try {"
-            + "        var msg = JSON.parse(data);"
-            + "        if (msg.type === 'http-response' && pendingRequests[msg.requestId]) {"
-            + "          pendingRequests[msg.requestId].resolve(msg);"
-            + "          delete pendingRequests[msg.requestId];"
-            + "        }"
-            + "      } catch(e) { console.error('Parse error:', e); }"
-            + "    });"
-            + "    conn.on('close', function() { P2PBridge.onDisconnected(); });"
-            + "  });"
-            + "  peer.on('error', function(err) { P2PBridge.onError(err.type + ': ' + err.message); });"
-            + "  peer.on('disconnected', function() { setTimeout(function() { peer.reconnect(); }, 3000); });"
-            + "}"
-            + "window.sendHttpRequest = function(method, path, body, reqId) {"
-            + "  if (!conn || !conn.open) return null;"
-            + "  return new Promise(function(resolve) {"
-            + "    pendingRequests[reqId] = { resolve: resolve };"
-            + "    conn.send(JSON.stringify({"
-            + "      type: 'http-request',"
-            + "      requestId: reqId,"
-            + "      method: method,"
-            + "      path: path,"
-            + "      body: body || ''"
-            + "    }));"
-            + "    setTimeout(function() {"
-            + "      if (pendingRequests[reqId]) {"
-            + "        resolve(null);"
-            + "        delete pendingRequests[reqId];"
-            + "      }"
-            + "    }, 15000);"
-            + "  });"
-            + "};"
-            + "initPeer();"
-            + "</script></body></html>";
+                // 调用 JS 初始化连接
+                view.evaluateJavascript(
+                    "initConnection('" + ip + "'," + dshPort + "," + sigPort + ");", null);
+                Log.d(TAG, "P2P: initConnection('" + ip + "'," + dshPort + "," + sigPort + ")");
+            }
+        });
+
+        p2pWebView.loadUrl("file:///android_asset/p2p-bridge.html");
+        Log.d(TAG, "P2P WebView initialized from assets");
     }
 
     /**

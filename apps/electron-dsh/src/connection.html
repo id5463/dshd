@@ -60,7 +60,12 @@
     const params = new URLSearchParams(window.location.search)
     document.getElementById('peerCode').textContent = params.get('peerId') || '---'
     document.getElementById('peerCode2').textContent = params.get('peerId') || '---'
-    document.getElementById('lanUrl').textContent = params.get('lanUrl') || '---'
+    const lanUrl = params.get('lanUrl') || '---'
+    const signalPort = params.get('signalPort') || '---'
+    document.getElementById('lanUrl').textContent = lanUrl
+    // 显示信令端口
+    document.querySelector('.lan-info dt:last-of-type').textContent = '📡 信令端口'
+    document.querySelector('.lan-info dd:last-of-type').textContent = signalPort
 
     const lang = params.get('lang') || 'zh'
     const texts = {

@@ -73,11 +73,10 @@
             android:layout_width="match_parent"
             android:layout_height="48dp"
             android:layout_marginTop="8dp"
-            android:text="Scan QR Code"
+            android:text="@string/scan_qr"
             android:textSize="16sp"
             android:textColor="#1a73e8"
-            android:background="#0f3460"
-            android:visibility="gone" />
+            android:background="#0f3460" />
 
         <!-- 状态 -->
         <TextView

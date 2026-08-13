@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<script src="simplepeer.min.js"></script>
+</head><body><script>
+var peer = null;
+var desktopIp = '';
+var desktopPort = 0;
+var signalPort = 0;
+var pendingRequests = {};
+
+function initConnection(ip, dshPort, sigPort) {
+  desktopIp = ip;
+  desktopPort = dshPort;
+  signalPort = sigPort;
+
+  // 1. 从桌面端获取 SDP offer
+  fetch('http://' + ip + ':' + sigPort + '/signal')
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      if (data.type === 'offer') {
+        // 2. 用 offer 创建 simple-peer 实例
+        peer = new SimplePeer({
+          initiator: false,
+          trickle: false,
+          config: {
+            iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+          }
+        });
+
+        peer.on('signal', function(answerData) {
+          // 3. 发送 SDP answer 回桌面端
+          fetch('http://' + ip + ':' + signalPort + '/signal', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ type: 'answer', data: JSON.stringify(answerData) })
+          }).catch(function(e) { P2PBridge.onError('Signal error: ' + e.message); });
+        });
+
+        peer.on('connect', function() {
+          P2PBridge.onConnected();
+        });
+
+        peer.on('data', function(data) {
+          try {
+            var msg = JSON.parse(data.toString());
+            if (msg.type === 'http-response' && pendingRequests[msg.requestId]) {
+              pendingRequests[msg.requestId].resolve(msg);
+              delete pendingRequests[msg.requestId];
+            }
+          } catch(e) {}
+        });
+
+        peer.on('error', function(err) {
+          P2PBridge.onError(err.message);
+        });
+
+        // 应用 SDP offer
+        peer.signal(JSON.parse(data.data));
+      } else {
+        // 没有 offer，稍后重试
+        setTimeout(function() { initConnection(ip, dshPort, sigPort); }, 2000);
+      }
+    })
+    .catch(function(e) {
+      P2PBridge.onError('Fetch offer failed: ' + e.message);
+      // 重试
+      setTimeout(function() { initConnection(ip, dshPort, sigPort); }, 3000);
+    });
+}
+
+window.sendHttpRequest = function(method, path, body, reqId) {
+  if (!peer || !peer.connected) return null;
+  return new Promise(function(resolve) {
+    pendingRequests[reqId] = { resolve: resolve };
+    peer.send(JSON.stringify({ type: 'http-request', requestId: reqId, method: method, path: path, body: body || '' }));
+    setTimeout(function() {
+      if (pendingRequests[reqId]) { resolve(null); delete pendingRequests[reqId]; }
+    }, 15000);
+  });
+};
+</script></body></html>

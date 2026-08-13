@@ -30,11 +30,11 @@ let isQuitting = false
 let p2pReady = false
 let connectedPhones = {}
 
-// ====== P2P 桥接 ======
+// ====== P2P 桥接 (simple-peer + HTTP 信令) ======
+
+let signalOffer = null // 存储 SDP offer，供手机获取
 
 function createP2PBridge() {
-  const peerId = store.get('peerId')
-  const psp = store.get('peerServerPort') || 9000
   p2pBridge = new BrowserWindow({
     width: 1, height: 1,
     show: false,
@@ -43,26 +43,85 @@ function createP2PBridge() {
       contextIsolation: false,
     },
   })
-  p2pBridge.loadFile(path.join(__dirname, 'p2p-bridge.html'), {
-    query: { peerId, port: String(psp) },
-  })
+  p2pBridge.loadFile(path.join(__dirname, 'p2p-bridge.html'))
   p2pBridge.on('closed', () => { p2pBridge = null })
 }
 
-// IPC: P2P 就绪
-ipcMain.on('p2p-ready', (event, id) => {
-  p2pReady = true
-  store.set('peerId', id)
-  console.log(`DSH Desktop: P2P ready! Peer ID: ${id}`)
-  // 更新连接信息窗口
-  if (mainWindow) mainWindow.webContents.send('p2p-status', { peerId: id, connected: Object.keys(connectedPhones) })
+// 启动 HTTP 信令端点（在 DSH 端口上）
+function startSignalEndpoint() {
+  try {
+    // 注册一个简单的 HTTP 处理，通过 webServer 的 tapIndex 或直接监听
+    // 由于 webServer 是第三方服务，我们直接在 DSH 端口上加一个简单的路由
+    // 但实际上最简单的办法是用 Node.js 的 http 模块创建一个独立服务器
+    const signalServer = require('http').createServer((req, res) => {
+      // CORS
+      res.setHeader('Access-Control-Allow-Origin', '*')
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+
+      if (req.method === 'OPTIONS') { res.end(); return }
+
+      if (req.method === 'GET' && req.url === '/signal') {
+        // 手机获取 SDP offer
+        if (signalOffer) {
+          res.writeHead(200, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ type: 'offer', data: signalOffer }))
+        } else {
+          res.writeHead(503, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ error: 'No offer available yet' }))
+        }
+        return
+      }
+
+      if (req.method === 'POST' && req.url === '/signal') {
+        // 手机发送 SDP answer
+        let body = ''
+        req.on('data', (chunk) => { body += chunk })
+        req.on('end', () => {
+          try {
+            const answer = JSON.parse(body)
+            if (answer.type === 'answer' && p2pBridge) {
+              p2pBridge.webContents.send('p2p-signal-remote', answer.data)
+              res.writeHead(200, { 'Content-Type': 'application/json' })
+              res.end(JSON.stringify({ status: 'ok' }))
+            } else {
+              res.writeHead(400, { 'Content-Type': 'application/json' })
+              res.end(JSON.stringify({ error: 'Invalid answer' }))
+            }
+          } catch (e) {
+            res.writeHead(400, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ error: e.message }))
+          }
+        })
+        return
+      }
+
+      res.writeHead(404).end()
+    })
+
+    signalServer.listen(0, '127.0.0.1', () => {
+      const signalPort = signalServer.address().port
+      store.set('signalPort', signalPort)
+      console.log(`DSH Desktop: Signal endpoint on port ${signalPort}`)
+    })
+
+    app.on('before-quit', () => { try { signalServer.close() } catch(e) {} })
+  } catch (err) {
+    console.log('DSH Desktop: Signal endpoint failed:', err.message)
+  }
+}
+
+// IPC: SDP 信号数据（从 renderer 发来）
+ipcMain.on('p2p-signal', (event, data) => {
+  signalOffer = data
+  console.log('DSH Desktop: SDP signal received')
 })
 
 // IPC: 新连接
-ipcMain.on('p2p-connection', (event, { connId, type }) => {
-  connectedPhones[connId] = { type, connectedAt: new Date() }
-  console.log(`DSH Desktop: Phone connected: ${connId}`)
-  if (mainWindow) mainWindow.webContents.send('p2p-status', { peerId: store.get('peerId'), connected: Object.keys(connectedPhones) })
+ipcMain.on('p2p-connection', (event, { peerId, type }) => {
+  connectedPhones[peerId] = { type, connectedAt: new Date() }
+  console.log(`DSH Desktop: Phone connected: ${peerId}`)
+  if (mainWindow) mainWindow.webContents.send('p2p-status', { peerId, connected: Object.keys(connectedPhones) })
 })
 
 // IPC: 断开
@@ -73,7 +132,7 @@ ipcMain.on('p2p-disconnected', (event, connId) => {
 })
 
 // IPC: HTTP 请求代理
-ipcMain.on('p2p-http-request', (event, { connId, requestId, method, path: reqPath, headers, body }) => {
+ipcMain.on('p2p-http-request', (event, { requestId, method, path: reqPath, headers, body }) => {
   const host = store.get('host')
   const port = store.get('port')
   const options = {
@@ -88,10 +147,8 @@ ipcMain.on('p2p-http-request', (event, { connId, requestId, method, path: reqPat
     let data = ''
     proxyRes.on('data', (chunk) => { data += chunk })
     proxyRes.on('end', () => {
-      // 发送响应回 P2P 桥接
       if (p2pBridge) {
         p2pBridge.webContents.send('p2p-http-response', {
-          connId,
           requestId,
           status: proxyRes.statusCode,
           headers: proxyRes.headers,
@@ -105,7 +162,7 @@ ipcMain.on('p2p-http-request', (event, { connId, requestId, method, path: reqPat
     console.error('DSH Desktop: Proxy error:', err.message)
     if (p2pBridge) {
       p2pBridge.webContents.send('p2p-http-response', {
-        connId, requestId,
+        requestId,
         status: 502,
         headers: {},
         body: JSON.stringify({ error: err.message }),
@@ -251,6 +308,7 @@ function createConnectionWindow() {
         lanUrl: localUrl,
         qr: qrDataUrl || '',
         lang,
+        signalPort: String(store.get('signalPort') || ''),
       },
     })
   })
@@ -404,10 +462,10 @@ app.whenReady().then(async () => {
   const host = store.get('host')
   const port = store.get('port')
 
-  // 启动本地 PeerJS 信令服务器
-  startPeerServer(9000)
+  // 启动 HTTP 信令端点（用于手机交换 SDP）
+  startSignalEndpoint()
 
-  // 启动 PeerJS 桥接
+  // 启动 simple-peer 桥接
   createP2PBridge()
 
   const alreadyRunning = await isDshRunning(host, port)

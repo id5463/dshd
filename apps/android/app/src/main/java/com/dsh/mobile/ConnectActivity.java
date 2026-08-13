@@ -57,8 +57,8 @@ public class ConnectActivity extends Activity {
         // P2P 连接
         connectButton.setOnClickListener(v -> connectViaP2P());
 
-        // 扫码连接（暂时隐藏，待实现）
-        scanQrButton.setVisibility(View.GONE);
+        // 扫码连接
+        scanQrButton.setOnClickListener(v -> scanQRCode());
 
         // LAN 连接
         lanConnectButton.setOnClickListener(v -> connectViaLAN());
@@ -67,6 +67,23 @@ public class ConnectActivity extends Activity {
         if (!savedPeerId.isEmpty()) {
             statusText.setText("Auto-connecting to " + savedPeerId + "…");
             connectViaP2P();
+        }
+    }
+
+    private void scanQRCode() {
+        Intent intent = new Intent(this, QRScannerActivity.class);
+        startActivityForResult(intent, 0x01);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 0x01 && resultCode == RESULT_OK && data != null) {
+            String result = data.getStringExtra("SCAN_RESULT");
+            if (result != null) {
+                codeInput.setText(result);
+                connectViaP2P();
+            }
         }
     }
 
