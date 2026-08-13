@@ -1,0 +1,14 @@
+node_modules/
+dist/
+out/
+.DS_Store
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+/build/
+/release/
+*.dmg
+*.exe
+*.AppImage
+*.snap
