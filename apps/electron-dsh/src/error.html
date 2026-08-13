@@ -72,14 +72,21 @@
         const params = new URLSearchParams(window.location.search);
         const host = params.get('host') || '127.0.0.1';
         const port = params.get('port') || '3080';
-        document.getElementById('target').textContent = 'http://' + host + ':' + port;
+        const targetUrl = 'http://' + host + ':' + port;
+        document.getElementById('target').textContent = targetUrl;
 
         function retry() {
-            window.location.href = 'http://' + host + ':' + port;
+            // Use a fetch to check if the server is up, then redirect
+            fetch(targetUrl, { method: 'HEAD', mode: 'no-cors' })
+                .then(() => { window.location.href = targetUrl; })
+                .catch(() => {
+                    document.querySelector('.hint').textContent = 'Retrying in 5 seconds... (' + new Date().toLocaleTimeString() + ')';
+                    setTimeout(retry, 5000);
+                });
         }
 
-        // Auto-retry after 5 seconds
-        setTimeout(retry, 5000);
+        // Auto-retry after 3 seconds
+        setTimeout(retry, 3000);
     </script>
 </body>
 </html>

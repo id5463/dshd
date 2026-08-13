@@ -29,9 +29,11 @@ function createWindow() {
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
+      webSecurity: false,
+      allowRunningInsecureContent: true,
       preload: path.join(__dirname, 'preload.js'),
     },
-    show: false,
+    show: true,
   })
 
   // Load the DSH Web UI
@@ -39,7 +41,9 @@ function createWindow() {
   const port = store.get('port')
   const url = `http://${host}:${port}`
 
-  mainWindow.loadURL(url).catch(() => {
+  console.log(`DSH Desktop: Loading ${url}`)
+  mainWindow.loadURL(url, { bypassCSP: true }).catch((err) => {
+    console.error(`DSH Desktop: Failed to load ${url}:`, err.message)
     // Show connection error page if server is not available
     mainWindow.loadFile(path.join(__dirname, 'error.html'), {
       query: { host, port: String(port) },
