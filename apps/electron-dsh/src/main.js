@@ -387,9 +387,9 @@ function startDshInBackground(host, port) {
 
 function createConnectionWindow() {
   const peerId = store.get('peerId')
-  const host = store.get('host')
   const port = store.get('port')
-  const localUrl = `http://${host}:${port}`
+  const lanIp = getLanIp()
+  const localUrl = `http://${lanIp}:${port}`
 
   const connWin = new BrowserWindow({
     width: 480,

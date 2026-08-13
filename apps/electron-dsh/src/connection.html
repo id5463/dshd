@@ -57,7 +57,6 @@
   <script>
     const { ipcRenderer } = require('electron')
 
-    const { ipcRenderer } = require('electron')
     const QRCode = require('qrcode')
 
     const params = new URLSearchParams(window.location.search)
@@ -91,26 +90,7 @@
     document.getElementById('devicesLabel').textContent = tx.devices
     document.getElementById('waitingLabel').textContent = tx.waiting
 
-    const qrData = params.get('qr')
-    if (qrData) {
-      const img = document.getElementById('qrImage')
-      img.src = qrData
-      img.style.display = 'block'
-    }
-
-    ipcRenderer.on('p2p-status', (event, data) => {
-      document.getElementById('peerCode').textContent = data.peerId
-      document.getElementById('peerCode2').textContent = data.peerId
-      document.getElementById('phoneCount').textContent = (data.connected || []).length + ' ' + tx.unit
-      const bar = document.getElementById('statusBar')
-      if (data.connected && data.connected.length > 0) {
-        bar.className = 'status online'
-        bar.innerHTML = '&#x1F7E2; ' + tx.connected + ' ' + data.connected.length + ' ' + tx.unit + ': ' + data.connected.join(', ')
-      } else {
-        bar.className = 'status offline'
-        bar.innerHTML = '&#x26AA; ' + tx.waiting
-      }
-    })
+    // 移除旧的 p2p-status 监听（功能已移除）
   </script>
 </body>
 </html>
