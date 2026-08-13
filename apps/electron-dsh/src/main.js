@@ -348,7 +348,7 @@ function startDshInBackground(host, port) {
       }
       if (lanIp !== '127.0.0.1') break
     }
-    const args = ['--profile', 'web', '--host', lanIp]
+    const args = ['--profile', 'web', '--trusted-host', lanIp]
     if (port !== 3080) args.push('--port', String(port))
 
     console.log(`DSH Desktop: Starting "${dshCmd} ${args.join(' ')}"`)
