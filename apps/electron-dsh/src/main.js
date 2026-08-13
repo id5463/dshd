@@ -25,6 +25,7 @@ let mainWindow = null
 let p2pBridge = null
 let tray = null
 let dshProcess = null
+let peerServerPort = 9000
 let isQuitting = false
 let p2pReady = false
 let connectedPhones = {}
@@ -33,6 +34,7 @@ let connectedPhones = {}
 
 function createP2PBridge() {
   const peerId = store.get('peerId')
+  const psp = store.get('peerServerPort') || 9000
   p2pBridge = new BrowserWindow({
     width: 1, height: 1,
     show: false,
@@ -41,7 +43,9 @@ function createP2PBridge() {
       contextIsolation: false,
     },
   })
-  p2pBridge.loadFile(path.join(__dirname, 'p2p-bridge.html'), { query: { peerId } })
+  p2pBridge.loadFile(path.join(__dirname, 'p2p-bridge.html'), {
+    query: { peerId, port: String(psp) },
+  })
   p2pBridge.on('closed', () => { p2pBridge = null })
 }
 
@@ -124,6 +128,22 @@ async function generateQRDataURL(text) {
     return await QRCode.toDataURL(text, { width: 300, margin: 2, color: { dark: '#1a73e8', light: '#ffffff' } })
   } catch {
     return null
+  }
+}
+
+// ====== 内置 PeerJS 信令服务器（嵌入在进程中，非独立进程） ======
+
+function startPeerServer(port = 9000) {
+  try {
+    const { PeerServer } = require('peer')
+    let httpServer = null
+    PeerServer({ port, path: '/peerjs' }, (server) => { httpServer = server })
+    peerServerPort = port
+    console.log(`DSH Desktop: PeerJS signaling server started on port ${port}`)
+    store.set('peerServerPort', port)
+    app.on('before-quit', () => { try { httpServer && httpServer.close() } catch(e) {} })
+  } catch (err) {
+    console.log('DSH Desktop: PeerJS server init failed:', err.message)
   }
 }
 
@@ -384,7 +404,10 @@ app.whenReady().then(async () => {
   const host = store.get('host')
   const port = store.get('port')
 
-  // 启动 PeerJS 桥接（无论如何都启动，用于远程连接）
+  // 启动本地 PeerJS 信令服务器
+  startPeerServer(9000)
+
+  // 启动 PeerJS 桥接
   createP2PBridge()
 
   const alreadyRunning = await isDshRunning(host, port)
