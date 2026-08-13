@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head><body>
+<script>
+// PeerJS P2P 桥接 - 在隐藏的渲染进程中运行 WebRTC
+const { ipcRenderer } = require('electron')
+
+// 从窗口参数获取 peerId
+const params = new URLSearchParams(window.location.search)
+const peerId = params.get('peerId') || 'dsh-' + Math.random().toString(36).substring(2, 6).toUpperCase()
+
+let peer = null
+let connections = {}  // connId -> DataConnection
+
+function initPeer() {
+  console.log('P2P: Initializing peer:', peerId)
+
+  peer = new (require('peerjs').default || require('peerjs'))(peerId, {
+    host: '0.peerjs.com',
+    port: 443,
+    secure: true,
+    debug: 2,
+  })
+
+  peer.on('open', (id) => {
+    console.log('P2P: Peer open:', id)
+    ipcRenderer.send('p2p-ready', id)
+  })
+
+  peer.on('connection', (conn) => {
+    const connId = conn.peer
+    console.log('P2P: Incoming connection from:', connId)
+    connections[connId] = conn
+    ipcRenderer.send('p2p-connection', { connId, type: 'incoming' })
+
+    conn.on('data', (data) => {
+      try {
+        const msg = JSON.parse(data.toString())
+        if (msg.type === 'http-request') {
+          // 手机发来的 HTTP 请求，转发给主进程处理
+          ipcRenderer.send('p2p-http-request', {
+            connId,
+            requestId: msg.requestId,
+            method: msg.method,
+            path: msg.path,
+            headers: msg.headers,
+            body: msg.body,
+          })
+        }
+      } catch (e) {
+        console.error('P2P: Invalid message:', e)
+      }
+    })
+
+    conn.on('close', () => {
+      delete connections[connId]
+      ipcRenderer.send('p2p-disconnected', connId)
+    })
+  })
+
+  peer.on('error', (err) => {
+    console.error('P2P: Error:', err.type, err.message)
+    ipcRenderer.send('p2p-error', err.message)
+  })
+
+  peer.on('disconnected', () => {
+    console.log('P2P: Disconnected, reconnecting...')
+    peer.reconnect()
+  })
+}
+
+// 监听主进程发来的消息（HTTP 响应）
+ipcRenderer.on('p2p-http-response', (event, { connId, requestId, status, headers, body }) => {
+  const conn = connections[connId]
+  if (!conn) return
+  conn.send(JSON.stringify({
+    type: 'http-response',
+    requestId,
+    status,
+    headers,
+    body,
+  }))
+})
+
+// 监听主进程发来的连接状态
+ipcRenderer.on('p2p-get-connections', () => {
+  ipcRenderer.send('p2p-connections-list', Object.keys(connections))
+})
+
+initPeer()
+</script></body>

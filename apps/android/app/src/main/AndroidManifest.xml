@@ -32,5 +32,10 @@
             android:exported="false"
             android:theme="@style/Theme.DSHMobile.Settings" />
 
+        <activity
+            android:name=".ConnectActivity"
+            android:exported="false"
+            android:theme="@style/Theme.DSHMobile.Settings" />
+
     </application>
 </manifest>
