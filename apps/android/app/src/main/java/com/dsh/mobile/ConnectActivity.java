@@ -14,6 +14,7 @@ public class ConnectActivity extends Activity {
     private Button connectBtn, scanBtn;
     private TextView statusText;
     private SharedPreferences prefs;
+    private P2PBridgeManager bridgeManager;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -36,37 +37,76 @@ public class ConnectActivity extends Activity {
     }
 
     private void connect() {
-        String host = hostInput.getText().toString().trim();
-        String portStr = portInput.getText().toString().trim();
-        if (host.isEmpty()) { hostInput.setError("输入IP"); return; }
-        int port;
-        try { port = Integer.parseInt(portStr); } catch (Exception e) { portInput.setError("无效端口"); return; }
+        String input = hostInput.getText().toString().trim();
+        if (input.isEmpty()) { hostInput.setError("输入IP或连接码"); return; }
 
-        prefs.edit().putString("host", host).putInt("port", port).apply();
-
-        statusText.setText("启动本地代理…");
         connectBtn.setEnabled(false);
 
-        // 启动手机端本地代理：监听 127.0.0.1:3080，转发到桌面 host:port
-        LocalProxyServer.startNew(host, port, new LocalProxyServer.ProxyListener() {
+        // 输入 dsh-XXXX 连接码 → 远程桥接模式
+        if (input.toLowerCase().startsWith("dsh-")) {
+            connectRemote(input);
+        } else {
+            connectLan(input);
+        }
+    }
+
+    /** 局域网模式：手机代理 → 桌面 IP */
+    private void connectLan(String host) {
+        String portStr = portInput.getText().toString().trim();
+        int port;
+        try { port = Integer.parseInt(portStr); } catch (Exception e) { portInput.setError("无效端口"); connectBtn.setEnabled(true); return; }
+        prefs.edit().putString("host", host).putInt("port", port).apply();
+
+        statusText.setText("启动局域网代理…");
+        LocalProxyServer.startLan(host, port, new LocalProxyServer.ProxyListener() {
             @Override
             public void onStarted(int localPort) {
+                runOnUiThread(() -> openMain("http://127.0.0.1:" + localPort));
+            }
+
+            @Override
+            public void onError(String message) {
+                runOnUiThread(() -> { statusText.setText("连接失败: " + message); connectBtn.setEnabled(true); });
+            }
+        });
+    }
+
+    /** 远程模式：MQTT 信令 + WebRTC 桥接 */
+    private void connectRemote(String peerId) {
+        prefs.edit().putString("host", peerId).apply();
+        statusText.setText("连接远程 " + peerId + " …");
+
+        bridgeManager = new P2PBridgeManager(this);
+        bridgeManager.connect(peerId, new P2PBridgeManager.Listener() {
+            @Override
+            public void onConnected() {
                 runOnUiThread(() -> {
-                    statusText.setText("代理就绪，加载 DSH…");
-                    Intent intent = new Intent(ConnectActivity.this, MainActivity.class);
-                    intent.putExtra("url", "http://127.0.0.1:" + localPort);
-                    startActivity(intent);
+                    statusText.setText("P2P 已连接，启动代理…");
+                    LocalProxyServer.startRemote(bridgeManager, new LocalProxyServer.ProxyListener() {
+                        @Override
+                        public void onStarted(int localPort) {
+                            runOnUiThread(() -> openMain("http://127.0.0.1:" + localPort));
+                        }
+
+                        @Override
+                        public void onError(String message) {
+                            runOnUiThread(() -> { statusText.setText("代理失败: " + message); connectBtn.setEnabled(true); });
+                        }
+                    });
                 });
             }
 
             @Override
             public void onError(String message) {
-                runOnUiThread(() -> {
-                    statusText.setText("连接失败: " + message);
-                    connectBtn.setEnabled(true);
-                });
+                runOnUiThread(() -> { statusText.setText("远程连接失败: " + message); connectBtn.setEnabled(true); });
             }
         });
+    }
+
+    private void openMain(String url) {
+        Intent intent = new Intent(this, MainActivity.class);
+        intent.putExtra("url", url);
+        startActivity(intent);
     }
 
     private void scanQR() {
@@ -80,7 +120,7 @@ public class ConnectActivity extends Activity {
         if (requestCode == 1 && resultCode == RESULT_OK && data != null) {
             String result = data.getStringExtra("SCAN_RESULT");
             if (result != null) {
-                // 二维码可能是 http://IP:PORT 或 {"url":"http://IP:PORT"}
+                // 二维码可能是 http://IP:PORT、dsh-XXXX 或 {"url":"...","peerId":"..."}
                 if (result.startsWith("http://") || result.startsWith("https://")) {
                     try {
                         java.net.URL url = new java.net.URL(result);
@@ -89,16 +129,13 @@ public class ConnectActivity extends Activity {
                     } catch (Exception e) {
                         hostInput.setText(result);
                     }
-                } else if (result.contains("url")) {
+                } else if (result.contains("peerId")) {
                     try {
                         org.json.JSONObject json = new org.json.JSONObject(result);
-                        String url = json.optString("url", "");
-                        if (!url.isEmpty()) {
-                            java.net.URL u = new java.net.URL(url);
-                            hostInput.setText(u.getHost());
-                            portInput.setText(String.valueOf(u.getPort() > 0 ? u.getPort() : 3080));
-                        }
-                    } catch (Exception ignored) {}
+                        hostInput.setText(json.optString("peerId", result));
+                    } catch (Exception ignored) {
+                        hostInput.setText(result);
+                    }
                 } else {
                     hostInput.setText(result);
                 }
@@ -110,9 +147,7 @@ public class ConnectActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        // 如果还没连上就退出，停掉代理
-        if (!isFinishing()) {
-            LocalProxyServer.stopActive();
-        }
+        LocalProxyServer.stopActive();
+        if (bridgeManager != null) bridgeManager.disconnect();
     }
 }

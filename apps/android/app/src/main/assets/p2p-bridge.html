@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<script src="mqtt.min.js"></script>
+<script src="simplepeer.min.js"></script>
+</head><body><script>
+// 手机端 P2P 桥接：MQTT 信令 + WebRTC 数据通道
+// Java 通过 P2PBridge JavascriptInterface 与本页面通信
+var peer = null;
+var mqttClient = null;
+var connected = false;
+
+function connectToDesktop(desktopPeerId) {
+  var MQTT_URL = 'wss://broker.emqx.io:8084/mqtt';
+  var TOPIC_SIGNAL = 'dsh/signal/' + desktopPeerId;
+  var TOPIC_ANSWER = 'dsh/signal/' + desktopPeerId + '/answer';
+
+  mqttClient = mqtt.connect(MQTT_URL);
+
+  mqttClient.on('connect', function() {
+    P2PBridge.onPeerReady(desktopPeerId);
+    mqttClient.subscribe(TOPIC_SIGNAL);
+  });
+
+  mqttClient.on('message', function(topic, message) {
+    if (topic === TOPIC_SIGNAL) {
+      try {
+        var msg = JSON.parse(message.toString());
+        if (msg.type === 'offer') {
+          peer = new SimplePeer({
+            initiator: false,
+            trickle: false,
+            config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }
+          });
+          peer.on('signal', function(answerData) {
+            mqttClient.publish(TOPIC_ANSWER, JSON.stringify({ type: 'answer', data: answerData }));
+          });
+          peer.on('connect', function() {
+            connected = true;
+            P2PBridge.onConnected();
+          });
+          peer.on('data', function(data) {
+            try {
+              var r = JSON.parse(data.toString());
+              if (r.type === 'http-response') {
+                P2PBridge.onHttpResponse(r.requestId, JSON.stringify(r));
+              }
+            } catch (e) {}
+          });
+          peer.on('error', function(e) { P2PBridge.onError(e.message); });
+          peer.on('close', function() { connected = false; });
+          peer.signal(msg.data);
+        }
+      } catch (e) { P2PBridge.onError('解析失败: ' + e.message); }
+    }
+  });
+
+  mqttClient.on('error', function(e) { P2PBridge.onError('MQTT: ' + e.message); });
+  mqttClient.on('offline', function() { P2PBridge.onError('MQTT 离线'); });
+}
+
+// Java 调用：把 HTTP 请求发给桌面端
+window.sendHttpRequest = function(method, path, body, reqId) {
+  if (!peer || !connected) return;
+  try {
+    peer.send(JSON.stringify({
+      type: 'http-request',
+      requestId: reqId,
+      method: method,
+      path: path,
+      headers: {},
+      body: body || ''
+    }));
+  } catch (e) {
+    P2PBridge.onError('发送失败: ' + e.message);
+  }
+};
+</script></body></html>

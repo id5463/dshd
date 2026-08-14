@@ -1,12 +1,17 @@
 <!DOCTYPE html>
 <html><head><meta charset="utf-8"></head><body>
 <script>
+console.log('P2P: bridge script starting')
+window.onerror = function (msg, src, line) {
+  console.error('P2P: window error:', msg, src, line)
+  try { require('electron').ipcRenderer.send('p2p-error', String(msg)) } catch (e) {}
+}
 // P2P 桥接 - 通过 MQTT (EMQX 公共 broker) 交换信令
 const { ipcRenderer } = require('electron')
 const SimplePeer = require('simple-peer')
 
-// 使用浏览器版本的 mqtt.js（避免 Node.js 模块兼容问题）
-const mqtt = require('I:\\deepseek-harness\\apps\\electron-dsh\\node_modules\\mqtt\\dist\\mqtt.min.js')
+// Node 版 mqtt（渲染进程 nodeIntegration 下可用；浏览器版 require 后无 .connect）
+const mqtt = require('mqtt')
 
 const peerId = 'dsh-' + Math.random().toString(36).substring(2, 6).toUpperCase()
 const MQTT_URL = 'wss://broker.emqx.io:8084/mqtt'
