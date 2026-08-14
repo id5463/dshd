@@ -52,12 +52,26 @@ public class P2PBridgeManager {
         bridgeWebView.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
-                view.evaluateJavascript(
-                        "connectToDesktop('" + desktopPeerId + "');", null);
-                Log.d(TAG, "connectToDesktop('" + desktopPeerId + "') called");
+                // 老 WebView 解析大 JS 慢，onPageFinished 时函数可能还没定义好，重试
+                retryConnect(desktopPeerId, 10);
             }
         });
         bridgeWebView.loadUrl("file:///android_asset/p2p-bridge.html");
+    }
+
+    private void retryConnect(String peerId, int attempts) {
+        if (attempts <= 0 || bridgeWebView == null) return;
+        bridgeWebView.evaluateJavascript(
+                "typeof connectToDesktop === 'function' ? connectToDesktop('" + peerId + "') : 'not-ready'",
+                value -> {
+                    String v = value == null ? "null" : value;
+                    if (v.contains("not-ready")) {
+                        Log.d(TAG, "bridge 未就绪，重试 " + attempts);
+                        bridgeWebView.postDelayed(() -> retryConnect(peerId, attempts - 1), 1000);
+                    } else {
+                        Log.d(TAG, "connectToDesktop('" + peerId + "') called");
+                    }
+                });
     }
 
     /**

@@ -127,6 +127,7 @@ public class LocalProxyServer {
             upstream = new Socket();
             upstream.setTcpNoDelay(true);
             upstream.connect(new InetSocketAddress(config.targetHost, config.targetPort), 5000);
+            Log.d(TAG, "LAN 连接成功 -> " + config.targetHost + ":" + config.targetPort);
             pipe(client, upstream);
         } catch (IOException e) {
             Log.e(TAG, "LAN 转发失败: " + e.getMessage());
