@@ -339,6 +339,104 @@ function startLanProxy() {
   }
 }
 
+// ====== 运行时管理（自动安装 Node.js / DSH） ======
+
+function runtimeDir() { return path.join(app.getPath('userData'), 'runtime') }
+
+function sendBootProgress(loading, data) {
+  try { if (loading && !loading.isDestroyed()) loading.webContents.send('boot-progress', data) } catch (e) {}
+}
+
+/** 找可用的 node/npm：先 PATH，再本地 runtime 目录 */
+function findNodeRuntime() {
+  return new Promise((resolve) => {
+    const { execFile } = require('child_process')
+    execFile('node', ['--version'], (err, out) => {
+      if (!err) {
+        resolve({ node: 'node', npm: 'npm', version: (out || '').trim() })
+        return
+      }
+      // 本地 runtime 里找 node.exe
+      const found = (function walk(dir) {
+        if (!dir) return null
+        try {
+          for (const e of require('fs').readdirSync(dir, { withFileTypes: true })) {
+            const p = path.join(dir, e.name)
+            if (e.isDirectory()) { const f = walk(p); if (f) return f }
+            else if (e.name === 'node.exe') return p
+          }
+        } catch (e) {}
+        return null
+      })(runtimeDir())
+      if (found) {
+        resolve({ node: found, npm: path.join(path.dirname(found), 'npm.cmd'), local: true })
+      } else {
+        resolve(null)
+      }
+    })
+  })
+}
+
+/** 带进度条的下载（https，按 Content-Length 计算百分比） */
+function downloadWithProgress(url, dest, onProgress) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const fs = require('fs')
+    const https = require('https')
+    const file = fs.createWriteStream(dest)
+    let total = 0, received = 0
+    const req = https.get(url, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        // 重定向
+        file.close(); fs.unlinkSync(dest)
+        return downloadWithProgress(res.headers.location, dest, onProgress).then(resolvePromise).catch(rejectPromise)
+      }
+      if (res.statusCode !== 200) { rejectPromise(new Error('HTTP ' + res.statusCode)); return }
+      total = parseInt(res.headers['content-length'] || '0', 10)
+      res.on('data', (chunk) => {
+        received += chunk.length
+        if (total > 0 && onProgress) onProgress(Math.min(100, Math.round(received * 100 / total)))
+      })
+      res.pipe(file)
+      file.on('finish', () => file.close(() => resolvePromise(dest)))
+    })
+    req.on('error', rejectPromise)
+    file.on('error', rejectPromise)
+  })
+}
+
+/** 解压 zip（Windows 自带 tar.exe 可解 zip） */
+function extractZip(zipPath, destDir) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const { spawn } = require('child_process')
+    require('fs').mkdirSync(destDir, { recursive: true })
+    const child = spawn('tar.exe', ['-xf', zipPath, '-C', destDir], { stdio: 'ignore' })
+    child.on('error', rejectPromise)
+    child.on('exit', (code) => code === 0 ? resolvePromise() : rejectPromise(new Error('解压失败 code ' + code)))
+  })
+}
+
+/** 确保 Node.js 可用；缺则下载（带进度） */
+async function ensureNodeRuntime(loading) {
+  const found = await findNodeRuntime()
+  if (found) {
+    sendBootProgress(loading, { step: 1, done: true, text: '检查运行环境 ✓', percent: 10 })
+    return found
+  }
+  sendBootProgress(loading, { step: 1, text: '未检测到 Node.js，开始下载…', percent: 10 })
+  const version = 'v22.14.0'
+  const url = `https://nodejs.org/dist/${version}/node-${version}-win-x64.zip`
+  const dir = runtimeDir()
+  require('fs').mkdirSync(dir, { recursive: true })
+  const zipPath = path.join(dir, `node-${version}.zip`)
+  await downloadWithProgress(url, zipPath, (pct) => {
+    sendBootProgress(loading, { step: 1, text: `下载 Node.js… ${pct}%`, percent: 10 + pct * 0.5 })
+  })
+  sendBootProgress(loading, { step: 1, text: '解压 Node.js…', percent: 60 })
+  await extractZip(zipPath, dir)
+  const nodeExe = path.join(dir, `node-${version}-win-x64`, 'node.exe')
+  return { node: nodeExe, npm: path.join(path.dirname(nodeExe), 'npm.cmd'), local: true }
+}
+
 // ====== DSH 服务器管理 ======
 
 function findDshCommand() {
@@ -379,9 +477,9 @@ function waitForDsh(host, port, timeoutMs = 30000) {
   })
 }
 
-function startDshInBackground(host, port) {
+function startDshInBackground(host, port, runtime, loading) {
   return new Promise((resolve, reject) => {
-    const dshCmd = findDshCommand()
+    const devDsh = findDshCommand()
     // 获取 LAN IP 用于绑定
     const os = require('os')
     const ifaces = os.networkInterfaces()
@@ -398,18 +496,41 @@ function startDshInBackground(host, port) {
     const args = ['--profile', 'web', '--trusted-host', lanIp]
     if (port !== 3080) args.push('--port', String(port))
 
-    console.log(`DSH Desktop: Starting "${dshCmd} ${args.join(' ')}"`)
-    const isDev = dshCmd.endsWith('.js')
-    dshProcess = spawn(isDev ? process.execPath : dshCmd, isDev ? [dshCmd, ...args] : args, {
-      cwd: path.join(__dirname, '..', '..', '..'),
+    // 决定启动命令：开发环境用本地 dsh；否则用 npx @deepseek-ai/dsh
+    let command, commandArgs
+    if (devDsh !== 'dsh') {
+      command = devDsh.endsWith('.js') ? process.execPath : devDsh
+      commandArgs = devDsh.endsWith('.js') ? [devDsh, ...args] : args
+      console.log(`DSH Desktop: Starting "${devDsh} ${args.join(' ')}"`)
+    } else if (runtime) {
+      // npx 方式（自动下载 DSH）
+      sendBootProgress(loading, { step: 2, text: '通过 npx 准备 DSH（首次会下载）…', percent: 60 })
+      command = runtime.npm || 'npm'
+      commandArgs = ['exec', '-y', '@deepseek-ai/dsh', ...args]
+      console.log(`DSH Desktop: Starting "npx @deepseek-ai/dsh ${args.join(' ')}"`)
+    } else {
+      command = 'dsh'
+      commandArgs = args
+    }
+
+    dshProcess = spawn(command, commandArgs, {
+      cwd: require('fs').existsSync(path.join(__dirname, '..', '..', '..', 'package.json'))
+        ? path.join(__dirname, '..', '..', '..')
+        : app.getPath('userData'),
       detached: false,
       stdio: ['ignore', 'pipe', 'pipe'],
+      shell: !devDsh || devDsh === 'dsh' || runtime ? (process.platform === 'win32') : false,
     })
+
+    sendBootProgress(loading, { step: 3, text: '启动 DSH 服务器…', percent: 75 })
 
     dshProcess.stdout.on('data', (data) => {
       const text = data.toString()
       console.log(`[dsh] ${text.trim()}`)
-      if (text.includes('dsh web: http://')) resolve()
+      if (text.includes('dsh web: http://')) {
+        sendBootProgress(loading, { step: 3, done: true, text: '启动服务器 ✓', percent: 100 })
+        resolve()
+      }
     })
 
     dshProcess.stderr.on('data', (data) => {
@@ -426,7 +547,7 @@ function startDshInBackground(host, port) {
       dshProcess = null
     })
 
-    waitForDsh(host, port, 60000).then(resolve).catch(reject)
+    waitForDsh(host, port, 120000).then(resolve).catch(reject)
   })
 }
 
@@ -461,7 +582,7 @@ function createLoadingWindow() {
     width: 600, height: 400,
     frame: false, center: true, resizable: false,
     backgroundColor: '#1a1a2e',
-    webPreferences: { nodeIntegration: false, contextIsolation: true },
+    webPreferences: { nodeIntegration: true, contextIsolation: false },
   })
   loading.loadFile(path.join(__dirname, 'loading.html'))
   return loading
@@ -586,7 +707,9 @@ function createTray() {
 function restartDsh() {
   if (dshProcess) { dshProcess.kill(); dshProcess = null }
   if (mainWindow) mainWindow.loadFile(path.join(__dirname, 'loading.html'))
-  startDshInBackground(store.get('host'), store.get('port'))
+  ensureNodeRuntime(null).then((runtime) =>
+    startDshInBackground(store.get('host'), store.get('port'), runtime, null)
+  )
     .then(() => {
       const url = `http://${store.get('host')}:${store.get('port')}`
       if (mainWindow) mainWindow.loadURL(url, { bypassCSP: true })
@@ -624,7 +747,10 @@ app.whenReady().then(async () => {
     console.log('DSH Desktop: Starting DSH server...')
     const loading = createLoadingWindow()
     try {
-      await startDshInBackground(host, port)
+      // 确保 Node.js 运行时（缺则自动下载，带进度条）
+      const runtime = await ensureNodeRuntime(loading)
+      // 确保 DSH（开发环境用本地；否则 npx 自动下载）
+      await startDshInBackground(host, port, runtime, loading)
       console.log('DSH Desktop: DSH started, opening window...')
       loading.close()
       createWindow()

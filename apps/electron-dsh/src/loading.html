@@ -16,42 +16,30 @@
             min-height: 100vh;
             overflow: hidden;
         }
-        .container {
-            text-align: center;
-            padding: 40px;
-        }
+        .container { text-align: center; padding: 40px; width: 100%; max-width: 460px; }
         .logo {
-            font-size: 48px;
-            margin-bottom: 20px;
-            font-weight: 700;
+            font-size: 48px; margin-bottom: 20px; font-weight: 700;
             background: linear-gradient(135deg, #1a73e8, #00bfa5);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
+            -webkit-background-clip: text; -webkit-text-fill-color: transparent;
         }
-        .spinner {
-            width: 48px;
-            height: 48px;
-            border: 4px solid rgba(255,255,255,0.1);
-            border-top: 4px solid #1a73e8;
-            border-radius: 50%;
-            animation: spin 1s linear infinite;
-            margin: 24px auto;
+        h2 { font-size: 18px; font-weight: 400; color: #a0a0b0; margin-bottom: 24px; }
+        .status { font-size: 13px; color: #888; margin-bottom: 16px; min-height: 18px; }
+
+        /* 进度条 */
+        .progress-track {
+            width: 100%; height: 10px;
+            background: #0f3460; border-radius: 5px;
+            overflow: hidden; margin-bottom: 8px;
         }
-        @keyframes spin { to { transform: rotate(360deg); } }
-        h2 { font-size: 18px; font-weight: 400; color: #a0a0b0; }
-        .status {
-            margin-top: 16px;
-            font-size: 13px;
-            color: #666;
-            animation: pulse 2s ease-in-out infinite;
+        .progress-fill {
+            width: 0%; height: 100%;
+            background: linear-gradient(90deg, #1a73e8, #00bfa5);
+            border-radius: 5px;
+            transition: width 0.2s ease;
         }
-        @keyframes pulse { 50% { opacity: 0.5; } }
-        .steps {
-            margin-top: 32px;
-            text-align: left;
-            font-size: 13px;
-            line-height: 2;
-        }
+        .progress-text { font-size: 12px; color: #666; margin-bottom: 24px; }
+
+        .steps { text-align: left; font-size: 13px; line-height: 2; }
         .steps span { display: block; }
         .steps .done { color: #00bfa5; }
         .steps .active { color: #1a73e8; }
@@ -61,37 +49,43 @@
 <body>
     <div class="container">
         <div class="logo">DSH</div>
-        <div class="spinner"></div>
-        <h2>Starting DeepSeek Harness…</h2>
-        <div class="status" id="status">Initializing</div>
+        <h2 id="title">正在启动 DeepSeek Harness…</h2>
+        <div class="status" id="status">初始化中</div>
+        <div class="progress-track"><div class="progress-fill" id="fill"></div></div>
+        <div class="progress-text" id="pct">0%</div>
         <div class="steps" id="steps">
-            <span class="done" id="step1">✓ Starting DSH server</span>
-            <span class="active" id="step2">○ Loading agent engine</span>
-            <span class="pending" id="step3">○ Establishing connection</span>
+            <span class="pending" id="step1">○ 检查运行环境</span>
+            <span class="pending" id="step2">○ 准备 DSH</span>
+            <span class="pending" id="step3">○ 启动服务器</span>
         </div>
     </div>
     <script>
+        const { ipcRenderer } = require('electron')
+        const fill = document.getElementById('fill')
+        const pct = document.getElementById('pct')
+        const status = document.getElementById('status')
         const steps = {
             step1: document.getElementById('step1'),
             step2: document.getElementById('step2'),
             step3: document.getElementById('step3'),
         }
-        const status = document.getElementById('status')
-        setTimeout(() => {
-            steps.step2.className = 'done'
-            steps.step2.innerHTML = '✓ Loading agent engine'
-            steps.step3.className = 'active'
-            steps.step3.innerHTML = '○ Establishing connection'
-            status.textContent = 'Loading modules…'
-        }, 3000)
-        setTimeout(() => {
-            steps.step3.className = 'done'
-            steps.step3.innerHTML = '✓ Establishing connection'
-            status.textContent = 'Almost ready…'
-        }, 6000)
-        setTimeout(() => {
-            status.textContent = 'Ready!'
-        }, 10000)
+
+        function setStep(n, done, text) {
+            const el = steps['step' + n]
+            el.className = done ? 'done' : 'active'
+            el.innerHTML = (done ? '✓ ' : '○ ') + text
+        }
+
+        ipcRenderer.on('boot-progress', (event, data) => {
+            // data: { step: 1|2|3, done: bool, text: string, percent: 0-100 }
+            if (data.step) setStep(data.step, !!data.done, data.text || '')
+            if (data.text && !data.step) status.textContent = data.text
+            if (typeof data.percent === 'number') {
+                fill.style.width = data.percent + '%'
+                pct.textContent = Math.round(data.percent) + '%'
+            }
+            if (data.stepText) status.textContent = data.stepText
+        })
     </script>
 </body>
 </html>
