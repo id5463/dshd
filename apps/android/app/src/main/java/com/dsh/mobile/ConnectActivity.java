@@ -1,8 +1,11 @@
 package com.dsh.mobile;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.widget.Button;
 import android.widget.EditText;
@@ -10,8 +13,11 @@ import android.widget.TextView;
 
 public class ConnectActivity extends Activity {
 
-    private EditText hostInput, portInput;
-    private Button connectBtn, scanBtn;
+    private static final int REQ_CAMERA = 100;
+    private static final int REQ_SCAN = 1;
+
+    private EditText codeInput, hostInput, portInput;
+    private Button remoteBtn, lanBtn, scanBtn;
     private TextView statusText;
     private SharedPreferences prefs;
     private P2PBridgeManager bridgeManager;
@@ -23,64 +29,32 @@ public class ConnectActivity extends Activity {
 
         prefs = getSharedPreferences("dsh_mobile_prefs", MODE_PRIVATE);
 
+        codeInput = findViewById(R.id.code_input);
         hostInput = findViewById(R.id.lan_host_input);
         portInput = findViewById(R.id.lan_port_input);
-        connectBtn = findViewById(R.id.lan_connect_button);
+        remoteBtn = findViewById(R.id.remote_connect_button);
+        lanBtn = findViewById(R.id.lan_connect_button);
         scanBtn = findViewById(R.id.scan_qr_button);
         statusText = findViewById(R.id.status_text);
 
+        codeInput.setText(prefs.getString("last_code", ""));
         hostInput.setText(prefs.getString("host", "192.168.0.112"));
         portInput.setText(String.valueOf(prefs.getInt("port", 3080)));
 
-        connectBtn.setOnClickListener(v -> connect());
-        scanBtn.setOnClickListener(v -> scanQR());
+        remoteBtn.setOnClickListener(v -> connectRemote());
+        lanBtn.setOnClickListener(v -> connectLan());
+        scanBtn.setOnClickListener(v -> openScanner());
     }
 
-    private void connect() {
-        String input = hostInput.getText().toString().trim();
-        if (input.isEmpty()) { hostInput.setError("输入IP或连接码"); return; }
+    // ===== 远程连接（连接码） =====
 
-        connectBtn.setEnabled(false);
+    private void connectRemote() {
+        String input = codeInput.getText().toString().trim();
+        if (input.isEmpty()) { codeInput.setError("请输入连接码"); return; }
+        String peerId = normalizePeerId(input);
+        prefs.edit().putString("last_code", input).apply();
 
-        // 含 . 或 : 的是 IP/主机 → 局域网；否则是连接码（可带或不带 dsh- 前缀）→ 远程
-        if (input.contains(".") || input.contains(":")) {
-            connectLan(input);
-        } else {
-            connectRemote(normalizePeerId(input));
-        }
-    }
-
-    /** 统一连接码：接受 HREW / dsh-HREW / DSH-HREW，内部一律补全为 dsh-XXX */
-    private static String normalizePeerId(String input) {
-        String s = input.trim().toLowerCase();
-        if (s.startsWith("dsh-")) return s;
-        return "dsh-" + s;
-    }
-
-    /** 局域网模式：手机代理 → 桌面 IP */
-    private void connectLan(String host) {
-        String portStr = portInput.getText().toString().trim();
-        int port;
-        try { port = Integer.parseInt(portStr); } catch (Exception e) { portInput.setError("无效端口"); connectBtn.setEnabled(true); return; }
-        prefs.edit().putString("host", host).putInt("port", port).apply();
-
-        statusText.setText("启动局域网代理…");
-        LocalProxyServer.startLan(host, port, new LocalProxyServer.ProxyListener() {
-            @Override
-            public void onStarted(int localPort) {
-                runOnUiThread(() -> openMain("http://127.0.0.1:" + localPort));
-            }
-
-            @Override
-            public void onError(String message) {
-                runOnUiThread(() -> { statusText.setText("连接失败: " + message); connectBtn.setEnabled(true); });
-            }
-        });
-    }
-
-    /** 远程模式：MQTT 信令 + WebRTC 桥接 */
-    private void connectRemote(String peerId) {
-        prefs.edit().putString("host", peerId).apply();
+        remoteBtn.setEnabled(false);
         statusText.setText("连接远程 " + peerId + " …");
 
         bridgeManager = new P2PBridgeManager(this);
@@ -97,7 +71,7 @@ public class ConnectActivity extends Activity {
 
                         @Override
                         public void onError(String message) {
-                            runOnUiThread(() -> { statusText.setText("代理失败: " + message); connectBtn.setEnabled(true); });
+                            runOnUiThread(() -> { statusText.setText("代理失败: " + message); remoteBtn.setEnabled(true); });
                         }
                     });
                 });
@@ -105,9 +79,66 @@ public class ConnectActivity extends Activity {
 
             @Override
             public void onError(String message) {
-                runOnUiThread(() -> { statusText.setText("远程连接失败: " + message); connectBtn.setEnabled(true); });
+                runOnUiThread(() -> { statusText.setText("远程连接失败: " + message); remoteBtn.setEnabled(true); });
             }
         });
+    }
+
+    // ===== 局域网连接（IP） =====
+
+    private void connectLan() {
+        String host = hostInput.getText().toString().trim();
+        if (host.isEmpty()) { hostInput.setError("输入IP"); return; }
+        String portStr = portInput.getText().toString().trim();
+        int port;
+        try { port = Integer.parseInt(portStr); } catch (Exception e) { portInput.setError("无效端口"); return; }
+        prefs.edit().putString("host", host).putInt("port", port).apply();
+
+        lanBtn.setEnabled(false);
+        statusText.setText("启动局域网代理…");
+        LocalProxyServer.startLan(host, port, new LocalProxyServer.ProxyListener() {
+            @Override
+            public void onStarted(int localPort) {
+                runOnUiThread(() -> openMain("http://127.0.0.1:" + localPort));
+            }
+
+            @Override
+            public void onError(String message) {
+                runOnUiThread(() -> { statusText.setText("连接失败: " + message); lanBtn.setEnabled(true); });
+            }
+        });
+    }
+
+    // ===== 扫码（带运行时权限申请） =====
+
+    private void openScanner() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                statusText.setText("需要相机权限才能扫码");
+                requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA);
+                return;
+            }
+        }
+        startActivityForResult(new Intent(this, QRScannerActivity.class), REQ_SCAN);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_CAMERA) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                startActivityForResult(new Intent(this, QRScannerActivity.class), REQ_SCAN);
+            } else {
+                statusText.setText("未授予相机权限，无法扫码");
+            }
+        }
+    }
+
+    /** 统一连接码：接受 5V3A / dsh-5V3A，内部补全 */
+    private static String normalizePeerId(String input) {
+        String s = input.trim().toLowerCase();
+        if (s.startsWith("dsh-")) return s;
+        return "dsh-" + s;
     }
 
     private void openMain(String url) {
@@ -116,15 +147,10 @@ public class ConnectActivity extends Activity {
         startActivity(intent);
     }
 
-    private void scanQR() {
-        Intent intent = new Intent(this, QRScannerActivity.class);
-        startActivityForResult(intent, 1);
-    }
-
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == 1 && resultCode == RESULT_OK && data != null) {
+        if (requestCode == REQ_SCAN && resultCode == RESULT_OK && data != null) {
             String result = data.getStringExtra("SCAN_RESULT");
             if (result != null) {
                 // 二维码可能是 http://IP:PORT、dsh-XXXX 或 {"url":"...","peerId":"..."}
@@ -133,20 +159,26 @@ public class ConnectActivity extends Activity {
                         java.net.URL url = new java.net.URL(result);
                         hostInput.setText(url.getHost());
                         portInput.setText(String.valueOf(url.getPort() > 0 ? url.getPort() : 3080));
+                        statusText.setText("扫码成功，填入局域网: " + url.getHost());
                     } catch (Exception e) {
                         hostInput.setText(result);
                     }
-                } else if (result.contains("peerId")) {
+                } else if (result.contains("peerId") || result.contains("dsh")) {
                     try {
                         org.json.JSONObject json = new org.json.JSONObject(result);
-                        hostInput.setText(json.optString("peerId", result));
+                        String peerId = json.optString("peerId", "");
+                        if (!peerId.isEmpty()) {
+                            codeInput.setText(peerId.replace("dsh-", ""));
+                            statusText.setText("扫码成功，填入连接码: " + peerId.replace("dsh-", ""));
+                        }
                     } catch (Exception ignored) {
-                        hostInput.setText(result);
+                        codeInput.setText(result.replace("dsh-", ""));
+                        statusText.setText("扫码成功，填入连接码: " + result.replace("dsh-", ""));
                     }
                 } else {
-                    hostInput.setText(result);
+                    codeInput.setText(result.replace("dsh-", ""));
+                    statusText.setText("扫码成功: " + result.replace("dsh-", ""));
                 }
-                statusText.setText("扫码成功: " + hostInput.getText());
             }
         }
     }
