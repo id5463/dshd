@@ -60,8 +60,11 @@
     const QRCode = require('qrcode')
 
     const params = new URLSearchParams(window.location.search)
-    document.getElementById('peerCode').textContent = params.get('peerId') || '---'
-    document.getElementById('peerCode2').textContent = params.get('peerId') || '---'
+    const fullPeerId = params.get('peerId') || '---'
+    // 显示时去掉 "dsh-" 前缀，用户只需记/输随机码
+    const shortCode = fullPeerId.replace(/^dsh-/i, '')
+    document.getElementById('peerCode').textContent = shortCode
+    document.getElementById('peerCode2').textContent = shortCode
     const lanUrl = params.get('lanUrl') || '---'
     document.getElementById('lanUrl').textContent = lanUrl
 

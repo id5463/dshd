@@ -42,12 +42,19 @@ public class ConnectActivity extends Activity {
 
         connectBtn.setEnabled(false);
 
-        // 输入 dsh-XXXX 连接码 → 远程桥接模式
-        if (input.toLowerCase().startsWith("dsh-")) {
-            connectRemote(input);
-        } else {
+        // 含 . 或 : 的是 IP/主机 → 局域网；否则是连接码（可带或不带 dsh- 前缀）→ 远程
+        if (input.contains(".") || input.contains(":")) {
             connectLan(input);
+        } else {
+            connectRemote(normalizePeerId(input));
         }
+    }
+
+    /** 统一连接码：接受 HREW / dsh-HREW / DSH-HREW，内部一律补全为 dsh-XXX */
+    private static String normalizePeerId(String input) {
+        String s = input.trim().toLowerCase();
+        if (s.startsWith("dsh-")) return s;
+        return "dsh-" + s;
     }
 
     /** 局域网模式：手机代理 → 桌面 IP */
