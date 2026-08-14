@@ -2,72 +2,163 @@ package com.dsh.mobile;
 
 import android.app.Activity;
 import android.content.Intent;
-import android.content.pm.PackageManager;
-import android.net.Uri;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.hardware.Camera;
 import android.os.Bundle;
-import android.widget.Toast;
+import android.os.Handler;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.widget.Button;
+import android.widget.TextView;
+
+import com.google.zxing.BinaryBitmap;
+import com.google.zxing.DecodeHintType;
+import com.google.zxing.LuminanceSource;
+import com.google.zxing.MultiFormatReader;
+import com.google.zxing.RGBLuminanceSource;
+import com.google.zxing.Result;
+import com.google.zxing.common.HybridBinarizer;
+
+import java.util.HashMap;
+import java.util.Map;
 
 /**
- * QR 码扫描器 - 使用设备上已安装的扫码应用
- * 支持: 微信、支付宝、Google Lens、条码扫描器等
+ * 内置二维码扫描器：使用相机预览 + zxing 解码，不依赖第三方 App。
  */
-public class QRScannerActivity extends Activity {
+public class QRScannerActivity extends Activity
+        implements SurfaceHolder.Callback, Camera.PictureCallback, Camera.AutoFocusCallback {
 
-    private static final int REQUEST_CODE_SCAN = 0x01;
+    private SurfaceView previewView;
+    private TextView statusText;
+    private Camera camera;
+    private boolean scanning = true;
+    private final Handler handler = new Handler();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_qr_scanner);
 
-        // 尝试多种方式打开扫码
-        if (!tryZxingIntent()) {
-            if (!tryMarketScanner()) {
-                Toast.makeText(this, "请安装条码扫描器或手动输入连接码", Toast.LENGTH_LONG).show();
-                finish();
-            }
-        }
+        previewView = findViewById(R.id.scanner_preview);
+        statusText = findViewById(R.id.scanner_status);
+        Button cancelBtn = findViewById(R.id.btn_cancel);
+
+        previewView.getHolder().addCallback(this);
+        cancelBtn.setOnClickListener(v -> finish());
     }
 
-    /** 方法1: zxing 标准协议 (支持 Barcode Scanner、二维码扫描器等) */
-    private boolean tryZxingIntent() {
-        Intent intent = new Intent("com.google.zxing.client.android.SCAN");
-        intent.putExtra("SCAN_MODE", "QR_CODE_MODE");
-        intent.putExtra("RESULT_TYPE", "TEXT");
-        if (intent.resolveActivity(getPackageManager()) != null) {
-            startActivityForResult(intent, REQUEST_CODE_SCAN);
-            return true;
-        }
-        return false;
-    }
+    // ===== SurfaceHolder.Callback =====
 
-    /** 方法2: 打开应用市场搜索条码扫描器 */
-    private boolean tryMarketScanner() {
+    @Override
+    public void surfaceCreated(SurfaceHolder holder) {
         try {
-            Intent market = new Intent(Intent.ACTION_VIEW,
-                Uri.parse("market://details?id=com.google.zxing.client.android"));
-            market.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(market);
-            Toast.makeText(this, "请安装 Barcode Scanner，然后重试扫码", Toast.LENGTH_LONG).show();
-            return true;
+            camera = Camera.open();
+            camera.setPreviewDisplay(holder);
+            Camera.Parameters params = camera.getParameters();
+            params.setFocusMode(Camera.Parameters.FOCUS_MODE_AUTO);
+            camera.setParameters(params);
+            camera.startPreview();
+            triggerScan();
         } catch (Exception e) {
-            return false;
+            statusText.setText("无法打开相机: " + e.getMessage());
         }
     }
 
     @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
+    public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        // 忽略：预览已启动
+    }
 
-        if (requestCode == REQUEST_CODE_SCAN) {
-            if (resultCode == RESULT_OK && data != null) {
-                String result = data.getStringExtra("SCAN_RESULT");
-                if (result != null) {
-                    Intent resultIntent = new Intent();
-                    resultIntent.putExtra("SCAN_RESULT", result);
-                    setResult(RESULT_OK, resultIntent);
-                }
-            }
-            finish();
+    @Override
+    public void surfaceDestroyed(SurfaceHolder holder) {
+        releaseCamera();
+    }
+
+    // ===== 扫码流程 =====
+
+    private void triggerScan() {
+        if (!scanning || camera == null) return;
+        try {
+            camera.autoFocus(this);
+        } catch (Exception ignored) {
+            takePictureNow();
         }
+    }
+
+    @Override
+    public void onAutoFocus(boolean success, Camera cam) {
+        takePictureNow();
+    }
+
+    private void takePictureNow() {
+        if (!scanning || camera == null) return;
+        try {
+            camera.takePicture(null, null, this);
+        } catch (Exception ignored) {
+            handler.postDelayed(this::triggerScan, 1000);
+        }
+    }
+
+    @Override
+    public void onPictureTaken(byte[] data, Camera cam) {
+        if (!scanning) return;
+        String result = decode(data);
+        if (result != null) {
+            scanning = false;
+            Intent intent = new Intent();
+            intent.putExtra("SCAN_RESULT", result);
+            setResult(RESULT_OK, intent);
+            finish();
+        } else {
+            statusText.setText("未识别到二维码，重试…");
+            try {
+                camera.startPreview();
+                handler.postDelayed(this::triggerScan, 1200);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    /** 用 zxing 解码 JPEG 数据中的二维码 */
+    private String decode(byte[] jpegData) {
+        try {
+            Bitmap bitmap = BitmapFactory.decodeByteArray(jpegData, 0, jpegData.length);
+            if (bitmap == null) return null;
+            int w = bitmap.getWidth();
+            int h = bitmap.getHeight();
+            int[] pixels = new int[w * h];
+            bitmap.getPixels(pixels, 0, w, 0, 0, w, h);
+            LuminanceSource source = new RGBLuminanceSource(w, h, pixels);
+            BinaryBitmap binary = new BinaryBitmap(new HybridBinarizer(source));
+            Map<DecodeHintType, Object> hints = new HashMap<>();
+            hints.put(DecodeHintType.TRY_HARDER, Boolean.TRUE);
+            Result result = new MultiFormatReader().decode(binary, hints);
+            return result != null ? result.getText() : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void releaseCamera() {
+        if (camera != null) {
+            try { camera.stopPreview(); } catch (Exception ignored) {}
+            try { camera.release(); } catch (Exception ignored) {}
+            camera = null;
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        scanning = false;
+        releaseCamera();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        scanning = false;
+        releaseCamera();
     }
 }

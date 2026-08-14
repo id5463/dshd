@@ -183,5 +183,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() { webView.onPause(); super.onPause(); }
     @Override
-    protected void onDestroy() { webView.destroy(); super.onDestroy(); }
+    protected void onDestroy() {
+        webView.destroy();
+        // 退出时停掉本地代理
+        LocalProxyServer.stopActive();
+        super.onDestroy();
+    }
 }

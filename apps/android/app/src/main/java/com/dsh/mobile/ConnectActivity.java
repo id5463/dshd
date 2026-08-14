@@ -7,7 +7,6 @@ import android.os.Bundle;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.TextView;
-import android.widget.Toast;
 
 public class ConnectActivity extends Activity {
 
@@ -45,9 +44,29 @@ public class ConnectActivity extends Activity {
 
         prefs.edit().putString("host", host).putInt("port", port).apply();
 
-        Intent intent = new Intent(this, MainActivity.class);
-        intent.putExtra("url", "http://" + host + ":" + port);
-        startActivity(intent);
+        statusText.setText("启动本地代理…");
+        connectBtn.setEnabled(false);
+
+        // 启动手机端本地代理：监听 127.0.0.1:3080，转发到桌面 host:port
+        LocalProxyServer.startNew(host, port, new LocalProxyServer.ProxyListener() {
+            @Override
+            public void onStarted(int localPort) {
+                runOnUiThread(() -> {
+                    statusText.setText("代理就绪，加载 DSH…");
+                    Intent intent = new Intent(ConnectActivity.this, MainActivity.class);
+                    intent.putExtra("url", "http://127.0.0.1:" + localPort);
+                    startActivity(intent);
+                });
+            }
+
+            @Override
+            public void onError(String message) {
+                runOnUiThread(() -> {
+                    statusText.setText("连接失败: " + message);
+                    connectBtn.setEnabled(true);
+                });
+            }
+        });
     }
 
     private void scanQR() {
@@ -61,8 +80,7 @@ public class ConnectActivity extends Activity {
         if (requestCode == 1 && resultCode == RESULT_OK && data != null) {
             String result = data.getStringExtra("SCAN_RESULT");
             if (result != null) {
-                // 二维码内容可能是 {"peerId":"dsh-XXXX","url":"http://192.168.0.112:3080"}
-                // 或者直接是 http://192.168.0.112:3080
+                // 二维码可能是 http://IP:PORT 或 {"url":"http://IP:PORT"}
                 if (result.startsWith("http://") || result.startsWith("https://")) {
                     try {
                         java.net.URL url = new java.net.URL(result);
@@ -86,6 +104,15 @@ public class ConnectActivity extends Activity {
                 }
                 statusText.setText("扫码成功: " + hostInput.getText());
             }
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        // 如果还没连上就退出，停掉代理
+        if (!isFinishing()) {
+            LocalProxyServer.stopActive();
         }
     }
 }

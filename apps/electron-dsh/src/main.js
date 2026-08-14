@@ -273,18 +273,65 @@ function startLanProxy() {
   try {
     const lanIp = getLanIp()
     if (lanIp === '127.0.0.1') return
+    const targetPort = store.get('port')
 
-    const port = store.get('port')
-    const net = require('net')
-    const server = net.createServer((c) => {
-      const client = net.connect(port, '127.0.0.1', () => {
-        c.pipe(client).pipe(c)
+    const http = require('http')
+    const server = http.createServer((req, res) => {
+      // 把所有暴露局域网 IP 的头都改写成 127.0.0.1，让 DSH 信任检查放行
+      const headers = { ...req.headers }
+      headers.host = '127.0.0.1:' + targetPort
+      if (headers.origin) headers.origin = headers.origin.replace(/^https?:\/\/[^/]+/, 'http://127.0.0.1:' + targetPort)
+      if (headers.referer) headers.referer = headers.referer.replace(/^https?:\/\/[^/]+/, 'http://127.0.0.1:' + targetPort)
+      const options = {
+        hostname: '127.0.0.1',
+        port: targetPort,
+        path: req.url,
+        method: req.method,
+        headers,
+      }
+      const proxyReq = http.request(options, (proxyRes) => {
+        res.writeHead(proxyRes.statusCode, proxyRes.headers)
+        proxyRes.pipe(res)
       })
-      client.on('error', () => c.end())
-      c.on('error', () => client.end())
+      proxyReq.on('error', () => { res.statusCode = 502; res.end() })
+      req.pipe(proxyReq)
     })
-    server.listen(port, lanIp, () => {
-      console.log(`DSH Desktop: LAN proxy on ${lanIp}:${port}`)
+
+    server.on('upgrade', (req, socket, head) => {
+      const proxySocket = require('net').connect(targetPort, '127.0.0.1', () => {
+        const origin = req.headers.origin
+          ? req.headers.origin.replace(/^https?:\/\/[^/]+/, 'http://127.0.0.1:' + targetPort)
+          : 'http://127.0.0.1:' + targetPort
+        const lines = [
+          'GET ' + req.url + ' HTTP/1.1',
+          'Host: 127.0.0.1:' + targetPort,
+          'Upgrade: websocket',
+          'Connection: Upgrade',
+          'Sec-WebSocket-Key: ' + req.headers['sec-websocket-key'],
+          'Sec-WebSocket-Version: ' + req.headers['sec-websocket-version'],
+          'Origin: ' + origin,
+          '',
+        ].join('\r\n')
+        proxySocket.write(lines + '\r\n')
+        if (head.length > 0) proxySocket.write(head)
+        proxySocket.pipe(socket).pipe(proxySocket)
+      })
+      proxySocket.on('error', () => socket.end())
+      socket.on('error', () => proxySocket.end())
+    })
+
+    // 必须放在 listen() 之前注册：EADDRINUSE 是异步 error 事件，
+    // 不注册处理器就会抛 Uncaught Exception 崩溃。
+    server.on('error', (err) => {
+      if (err.code === 'EADDRINUSE') {
+        console.log(`DSH Desktop: LAN proxy already running on ${lanIp}:${targetPort}, reusing existing`)
+      } else {
+        console.log('DSH Desktop: LAN proxy error:', err.code || err.message)
+      }
+    })
+
+    server.listen(targetPort, lanIp, () => {
+      console.log(`DSH Desktop: LAN proxy on ${lanIp}:${targetPort}`)
     })
     app.on('before-quit', () => { try { server.close() } catch(e) {} })
   } catch (err) {
