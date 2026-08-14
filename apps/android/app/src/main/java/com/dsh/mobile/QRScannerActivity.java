@@ -55,13 +55,40 @@ public class QRScannerActivity extends Activity
         try {
             camera = Camera.open();
             camera.setPreviewDisplay(holder);
+
+            // 竖屏方向修正（老 Camera API 默认横屏预览）
+            camera.setDisplayOrientation(90);
+
+            // 预览比例与屏幕匹配，避免畸变
             Camera.Parameters params = camera.getParameters();
+            Camera.Size best = pickPreviewSize(params, previewView.getWidth(), previewView.getHeight());
+            if (best != null) {
+                params.setPreviewSize(best.width, best.height);
+            }
             params.setFocusMode(Camera.Parameters.FOCUS_MODE_AUTO);
             camera.setParameters(params);
+
             camera.startPreview();
             triggerScan();
         } catch (Exception e) {
             statusText.setText("无法打开相机: " + e.getMessage());
+        }
+    }
+
+    /** 选一个和屏幕宽高比最接近的预览尺寸，避免画面拉伸 */
+    private Camera.Size pickPreviewSize(Camera.Parameters params, int screenW, int screenH) {
+        try {
+            double target = (double) Math.max(screenW, screenH) / Math.min(screenW, screenH);
+            Camera.Size best = null;
+            double bestDiff = Double.MAX_VALUE;
+            for (Camera.Size s : params.getSupportedPreviewSizes()) {
+                double ratio = (double) Math.max(s.width, s.height) / Math.min(s.width, s.height);
+                double diff = Math.abs(ratio - target);
+                if (diff < bestDiff) { bestDiff = diff; best = s; }
+            }
+            return best;
+        } catch (Exception e) {
+            return null;
         }
     }
 
@@ -120,11 +147,18 @@ public class QRScannerActivity extends Activity
         }
     }
 
-    /** 用 zxing 解码 JPEG 数据中的二维码 */
+    /** 用 zxing 解码 JPEG 数据中的二维码（先旋转 90° 修正横屏传感器方向） */
     private String decode(byte[] jpegData) {
         try {
             Bitmap bitmap = BitmapFactory.decodeByteArray(jpegData, 0, jpegData.length);
             if (bitmap == null) return null;
+            // 拍照 JPEG 是传感器方向（横屏），竖屏使用需旋转 90°
+            try {
+                android.graphics.Matrix matrix = new android.graphics.Matrix();
+                matrix.postRotate(90);
+                bitmap = Bitmap.createBitmap(bitmap, 0, 0, bitmap.getWidth(), bitmap.getHeight(), matrix, true);
+            } catch (Exception ignored) {
+            }
             int w = bitmap.getWidth();
             int h = bitmap.getHeight();
             int[] pixels = new int[w * h];

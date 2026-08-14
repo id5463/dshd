@@ -21,6 +21,7 @@ const TOPIC_ANSWER = 'dsh/signal/' + peerId + '/answer'
 let peer = null
 let mqttClient = null
 let connected = false
+let signalInterval = null
 
 function init() {
   console.log('P2P: Connecting to MQTT broker...')
@@ -49,15 +50,22 @@ function init() {
     })
 
     peer.on('signal', (data) => {
-      // 把 SDP offer 通过 MQTT 发布
+      // 把 SDP offer 通过 MQTT 发布（retain 保留 + 每 5 秒重发，直到手机连上）
       const msg = JSON.stringify({ type: 'offer', data: data })
-      mqttClient.publish(TOPIC_SIGNAL, msg)
-      console.log('P2P: Offer published to', TOPIC_SIGNAL)
+      mqttClient.publish(TOPIC_SIGNAL, msg, { retain: true }, () => {})
+      console.log('P2P: Offer published (retained) to', TOPIC_SIGNAL)
+      if (!signalInterval) {
+        signalInterval = setInterval(() => {
+          if (connected) return
+          mqttClient.publish(TOPIC_SIGNAL, msg, { retain: true }, () => {})
+        }, 5000)
+      }
     })
 
     peer.on('connect', () => {
       console.log('P2P: Connected!')
       connected = true
+      if (signalInterval) { clearInterval(signalInterval); signalInterval = null }
       ipcRenderer.send('p2p-connection', { peerId, type: 'incoming' })
     })
 
@@ -81,6 +89,7 @@ function init() {
     peer.on('close', () => {
       console.log('P2P: Closed')
       connected = false
+      if (signalInterval) { clearInterval(signalInterval); signalInterval = null }
       ipcRenderer.send('p2p-disconnected', peerId)
     })
   })
