@@ -30,10 +30,22 @@ let lastOffer = null
 let responding = false
 let respondTimer = null
 let respondInterval = null
+let remoteInfo = null // { publicIp, port, upnpOk }
 
 function publishOffer() {
   if (!lastOffer) return
-  mqttClient.publish(TOPIC_SIGNAL, lastOffer, { retain: true }, () => {})
+  // 附上公网 IP + UPnP 状态，手机可优先直连（免 WebRTC）
+  let msg = lastOffer
+  if (remoteInfo && remoteInfo.publicIp) {
+    try {
+      const obj = JSON.parse(lastOffer)
+      obj.publicIp = remoteInfo.publicIp
+      obj.port = remoteInfo.port
+      obj.upnpOk = !!remoteInfo.upnpOk
+      msg = JSON.stringify(obj)
+    } catch (e) {}
+  }
+  mqttClient.publish(TOPIC_SIGNAL, msg, { retain: true }, () => {})
   console.log('P2P: Offer published (respond window)')
 }
 
@@ -154,6 +166,14 @@ ipcRenderer.on('p2p-http-response', (event, { requestId, status, headers, body }
   if (peer && connected) {
     peer.send(JSON.stringify({ type: 'http-response', requestId, status, headers, body }))
   }
+})
+
+// 接收公网 IP + UPnP 状态
+ipcRenderer.on('p2p-public-ip', (event, info) => {
+  remoteInfo = info
+  console.log('P2P: 收到公网信息', JSON.stringify(info))
+  // 立即重发一次 offer，带上公网 IP
+  if (responding) publishOffer()
 })
 
 init()

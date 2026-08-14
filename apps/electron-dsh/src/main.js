@@ -2,6 +2,8 @@ const { app, BrowserWindow, Menu, Tray, dialog, shell, nativeImage, ipcMain } = 
 const path = require('path')
 const { spawn } = require('child_process')
 const http = require('http')
+const https = require('https')
+const dgram = require('dgram')
 const Store = require('electron-store')
 const QRCode = require('qrcode')
 const { locales, defaultLocale } = require('./locale.js')
@@ -437,6 +439,134 @@ async function ensureNodeRuntime(loading) {
   return { node: nodeExe, npm: path.join(path.dirname(nodeExe), 'npm.cmd'), local: true }
 }
 
+// ====== UPnP 端口映射 + 公网 IP（零配置远程访问） ======
+
+let publicIp = null
+let upnpOk = false
+
+/** 获取公网 IP（多个服务兜底） */
+function getPublicIP() {
+  return new Promise((resolve) => {
+    const services = ['https://ifconfig.me/ip', 'https://icanhazip.com', 'https://ipinfo.io/ip']
+    let tried = 0
+    const tryNext = () => {
+      if (tried >= services.length) { resolve(publicIp); return }
+      const url = services[tried++]
+      const req = https.get(url, (res) => {
+        let d = ''
+        res.on('data', (c) => d += c)
+        res.on('end', () => {
+          const ip = d.trim()
+          if (/^\d+\.\d+\.\d+\.\d+$/.test(ip)) { publicIp = ip; resolve(ip) }
+          else tryNext()
+        })
+      })
+      req.on('error', tryNext)
+      req.setTimeout(5000, () => { req.destroy(); tryNext() })
+    }
+    tryNext()
+  })
+}
+
+/** SSDP 发现路由器 UPnP 网关 */
+function upnpDiscover(timeoutMs = 3000) {
+  return new Promise((resolve) => {
+    const sock = dgram.createSocket('udp4')
+    const msg = Buffer.from(
+      'M-SEARCH * HTTP/1.1\r\n' +
+      'HOST: 239.255.255.250:1900\r\n' +
+      'MAN: "ssdp:discover"\r\n' +
+      'MX: 2\r\n' +
+      'ST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n' +
+      '\r\n')
+    let location = null
+    sock.on('message', (data) => {
+      const text = data.toString()
+      const m = text.match(/LOCATION:\s*(http:\/\/[^\s]+)/i)
+      if (m) { location = m[1]; sock.close(); resolve(location) }
+    })
+    sock.on('error', () => { sock.close(); resolve(null) })
+    setTimeout(() => { try { sock.close() } catch (e) {} resolve(location) }, timeoutMs)
+    sock.bind(() => sock.send(msg, 1900, '239.255.255.250'))
+  })
+}
+
+/** 取 igd.xml，找 WANIPConnection 的 controlURL */
+function upnpGetControl(location) {
+  return new Promise((resolve) => {
+    http.get(location, (res) => {
+      let d = ''
+      res.on('data', (c) => d += c)
+      res.on('end', () => {
+        const svcs = d.match(/<serviceType>(.*?)<\/serviceType>/g) || []
+        const ctrls = d.match(/<controlURL>(.*?)<\/controlURL>/g) || []
+        const idx = svcs.findIndex(s => s.includes('WANIPConnection'))
+        if (idx >= 0 && ctrls[idx]) {
+          resolve({ host: location.match(/http:\/\/([^:\/]+)/)[1], path: ctrls[idx].replace(/<\/?controlURL>/g, '') })
+        } else resolve(null)
+      })
+    }).on('error', () => resolve(null))
+  })
+}
+
+/** SOAP 调用路由器 */
+function upnpSoap(host, path, action, body) {
+  return new Promise((resolve) => {
+    const req = http.request({ host, port: 1900, path, method: 'POST',
+      headers: { 'Content-Type': 'text/xml; charset="utf-8"', SOAPACTION: action, 'Content-Length': Buffer.byteLength(body) } },
+      (res) => { let d = ''; res.on('data', (c) => d += c); res.on('end', () => resolve({ status: res.statusCode, body: d })); })
+    req.on('error', () => resolve(null))
+    req.write(body); req.end()
+  })
+}
+
+/** 自动添加端口映射：公网 port → 局域网 IP */
+async function upnpAddMapping(port, lanIp) {
+  try {
+    const location = await upnpDiscover()
+    if (!location) { console.log('DSH Desktop: UPnP 路由器未发现'); return false }
+    const ctrl = await upnpGetControl(location)
+    if (!ctrl) { console.log('DSH Desktop: UPnP 无 WANIPConnection 服务'); return false }
+
+    const ns = 'urn:schemas-upnp-org:service:WANIPConnection:1'
+    const body = '<?xml version="1.0"?>' +
+      '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">' +
+      '<s:Body><u:AddPortMapping xmlns:u="' + ns + '">' +
+      '<NewRemoteHost></NewRemoteHost><NewExternalPort>' + port + '</NewExternalPort><NewProtocol>TCP</NewProtocol>' +
+      '<NewInternalPort>' + port + '</NewInternalPort><NewInternalClient>' + lanIp + '</NewInternalClient>' +
+      '<NewEnabled>1</NewEnabled><NewPortMappingDescription>DSH-Desktop</NewPortMappingDescription><NewLeaseDuration>0</NewLeaseDuration>' +
+      '</u:AddPortMapping></s:Body></s:Envelope>'
+    const r = await upnpSoap(ctrl.host, ctrl.path, ns + '#AddPortMapping', body)
+    if (r && r.status === 200 && !r.body.includes('UPnPError')) {
+      upnpOk = true
+      console.log(`DSH Desktop: ✅ UPnP 端口 ${port} 已映射到 ${lanIp}（公网可达）`)
+      return true
+    }
+    console.log('DSH Desktop: UPnP 添加映射失败:', r ? r.body.match(/<errorDescription>(.*?)<\/errorDescription>/)?.[1] : '无响应')
+    return false
+  } catch (e) {
+    console.log('DSH Desktop: UPnP 异常:', e.message)
+    return false
+  }
+}
+
+/** 启动 UPnP：开端口 + 拿公网 IP */
+async function setupRemoteAccess() {
+  const lanIp = getLanIp()
+  const port = store.get('port')
+  if (lanIp && lanIp !== '127.0.0.1') {
+    upnpAddMapping(port, lanIp)
+  }
+  await getPublicIP()
+  if (publicIp) {
+    console.log(`DSH Desktop: 公网 IP ${publicIp}:${port}${upnpOk ? '（UPnP 已开端口，手机可直连）' : '（UPnP 不可用）'}`)
+  }
+  // 把公网 IP 通知桥接，随 offer 发布给手机
+  if (p2pBridge && !p2pBridge.isDestroyed()) {
+    p2pBridge.webContents.send('p2p-public-ip', { publicIp, port, upnpOk })
+  }
+}
+
 // ====== DSH 服务器管理 ======
 
 function findDshCommand() {
@@ -738,6 +868,9 @@ app.whenReady().then(async () => {
 
   // 启动 simple-peer 桥接
   createP2PBridge()
+
+  // UPnP 自动开端口 + 拿公网 IP（零配置远程）
+  setupRemoteAccess()
 
   const alreadyRunning = await isDshRunning(host, port)
   if (alreadyRunning) {

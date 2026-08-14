@@ -102,6 +102,15 @@ public class ConnectActivity extends Activity {
         bridgeManager = new P2PBridgeManager(this);
         bridgeManager.connect(peerId, new P2PBridgeManager.Listener() {
             @Override
+            public void onDirectConnect(String publicIp, int port) {
+                // 桌面端 UPnP 已开公网端口 → 直接连，免 WebRTC
+                runOnUiThread(() -> {
+                    statusText.setText("UPnP 直连: " + publicIp + ":" + port + " …");
+                    connectDirect(publicIp, port);
+                });
+            }
+
+            @Override
             public void onConnected() {
                 runOnUiThread(() -> {
                     statusText.setText("P2P 已连接，启动代理…");
@@ -122,6 +131,21 @@ public class ConnectActivity extends Activity {
             @Override
             public void onError(String message) {
                 runOnUiThread(() -> { statusText.setText("远程连接失败: " + message); remoteBtn.setEnabled(true); });
+            }
+        });
+    }
+
+    /** UPnP 直连：走手机代理 → 公网 IP（和局域网一样的流程） */
+    private void connectDirect(String publicIp, int port) {
+        LocalProxyServer.startLan(publicIp, port, new LocalProxyServer.ProxyListener() {
+            @Override
+            public void onStarted(int localPort) {
+                runOnUiThread(() -> openMain("http://127.0.0.1:" + localPort));
+            }
+
+            @Override
+            public void onError(String message) {
+                runOnUiThread(() -> { statusText.setText("直连失败: " + message); remoteBtn.setEnabled(true); });
             }
         });
     }
