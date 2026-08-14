@@ -13,12 +13,17 @@ function connectToDesktop(desktopPeerId) {
   var MQTT_URL = 'wss://broker.emqx.io:8084/mqtt';
   var TOPIC_SIGNAL = 'dsh/signal/' + desktopPeerId;
   var TOPIC_ANSWER = 'dsh/signal/' + desktopPeerId + '/answer';
+  var TOPIC_REQUEST = 'dsh/request/' + desktopPeerId;
 
   mqttClient = mqtt.connect(MQTT_URL);
 
   mqttClient.on('connect', function() {
     P2PBridge.onPeerReady(desktopPeerId);
     mqttClient.subscribe(TOPIC_SIGNAL);
+
+    // 发布连接请求：让桌面端进入应答状态（1 分钟窗口，每 5 秒发 offer）
+    mqttClient.publish(TOPIC_REQUEST, JSON.stringify({ type: 'request', from: 'phone' }));
+    P2PBridge.onError('已发出连接请求，等待桌面端应答…');
   });
 
   mqttClient.on('message', function(topic, message) {

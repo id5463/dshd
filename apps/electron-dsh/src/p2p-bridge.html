@@ -17,11 +17,47 @@ const peerId = 'dsh-' + Math.random().toString(36).substring(2, 6).toUpperCase()
 const MQTT_URL = 'wss://broker.emqx.io:8084/mqtt'
 const TOPIC_SIGNAL = 'dsh/signal/' + peerId
 const TOPIC_ANSWER = 'dsh/signal/' + peerId + '/answer'
+const TOPIC_REQUEST = 'dsh/request/' + peerId
+
+// 应答状态：手机发请求后进入，1 分钟窗口内每 5 秒发一次 offer
+const RESPOND_WINDOW_MS = 60000
+const RESPOND_INTERVAL_MS = 5000
 
 let peer = null
 let mqttClient = null
 let connected = false
-let signalInterval = null
+let lastOffer = null
+let responding = false
+let respondTimer = null
+let respondInterval = null
+
+function publishOffer() {
+  if (!lastOffer) return
+  mqttClient.publish(TOPIC_SIGNAL, lastOffer, { retain: true }, () => {})
+  console.log('P2P: Offer published (respond window)')
+}
+
+function startResponding() {
+  responding = true
+  publishOffer()
+  if (!respondInterval) {
+    respondInterval = setInterval(() => {
+      if (!responding || connected) return
+      publishOffer()
+    }, RESPOND_INTERVAL_MS)
+  }
+  // 窗口 1 分钟，每次请求刷新
+  clearTimeout(respondTimer)
+  respondTimer = setTimeout(stopResponding, RESPOND_WINDOW_MS)
+  console.log('P2P: 进入应答状态（1 分钟内每 5 秒应答）')
+}
+
+function stopResponding() {
+  responding = false
+  clearInterval(respondInterval); respondInterval = null
+  clearTimeout(respondTimer); respondTimer = null
+  console.log('P2P: 退出应答状态')
+}
 
 function init() {
   console.log('P2P: Connecting to MQTT broker...')
@@ -30,10 +66,10 @@ function init() {
   mqttClient.on('connect', () => {
     console.log('P2P: MQTT connected, peer ID:', peerId)
 
-    // 订阅 answer 主题（等手机回复）
-    mqttClient.subscribe(TOPIC_ANSWER, (err) => {
+    // 订阅 answer（等手机回复）+ request（手机发起连接）
+    mqttClient.subscribe([TOPIC_ANSWER, TOPIC_REQUEST], (err) => {
       if (err) { console.error('P2P: Subscribe error:', err); return }
-      console.log('P2P: Subscribed to', TOPIC_ANSWER)
+      console.log('P2P: Subscribed to', TOPIC_ANSWER, '+', TOPIC_REQUEST)
       ipcRenderer.send('p2p-ready', peerId)
     })
 
@@ -49,23 +85,16 @@ function init() {
       },
     })
 
+    // 生成 offer 但先不发布，等手机请求才进入应答状态
     peer.on('signal', (data) => {
-      // 把 SDP offer 通过 MQTT 发布（retain 保留 + 每 5 秒重发，直到手机连上）
-      const msg = JSON.stringify({ type: 'offer', data: data })
-      mqttClient.publish(TOPIC_SIGNAL, msg, { retain: true }, () => {})
-      console.log('P2P: Offer published (retained) to', TOPIC_SIGNAL)
-      if (!signalInterval) {
-        signalInterval = setInterval(() => {
-          if (connected) return
-          mqttClient.publish(TOPIC_SIGNAL, msg, { retain: true }, () => {})
-        }, 5000)
-      }
+      lastOffer = JSON.stringify({ type: 'offer', data: data })
+      console.log('P2P: Offer ready (等待手机请求)')
     })
 
     peer.on('connect', () => {
       console.log('P2P: Connected!')
       connected = true
-      if (signalInterval) { clearInterval(signalInterval); signalInterval = null }
+      stopResponding()
       ipcRenderer.send('p2p-connection', { peerId, type: 'incoming' })
     })
 
@@ -89,12 +118,11 @@ function init() {
     peer.on('close', () => {
       console.log('P2P: Closed')
       connected = false
-      if (signalInterval) { clearInterval(signalInterval); signalInterval = null }
       ipcRenderer.send('p2p-disconnected', peerId)
     })
   })
 
-  // 收到 MQTT 消息（手机发来的 SDP answer）
+  // 收到 MQTT 消息
   mqttClient.on('message', (topic, message) => {
     if (topic === TOPIC_ANSWER) {
       try {
@@ -104,6 +132,10 @@ function init() {
           console.log('P2P: Answer received')
         }
       } catch (e) { console.error('P2P: Invalid answer:', e) }
+    } else if (topic === TOPIC_REQUEST) {
+      // 手机请求连接 → 进入应答状态（1 分钟窗口，每 5 秒发一次）
+      console.log('P2P: 收到手机连接请求')
+      startResponding()
     }
   })
 
