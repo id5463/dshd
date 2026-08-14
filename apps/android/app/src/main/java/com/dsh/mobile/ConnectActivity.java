@@ -17,10 +17,11 @@ public class ConnectActivity extends Activity {
     private static final int REQ_SCAN = 1;
 
     private EditText codeInput, hostInput, portInput;
-    private Button remoteBtn, lanBtn, scanBtn;
+    private Button remoteBtn, lanBtn, scanBtn, discoverBtn;
     private TextView statusText;
     private SharedPreferences prefs;
     private P2PBridgeManager bridgeManager;
+    private MDNSDiscover mdnsDiscover;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -35,6 +36,7 @@ public class ConnectActivity extends Activity {
         remoteBtn = findViewById(R.id.remote_connect_button);
         lanBtn = findViewById(R.id.lan_connect_button);
         scanBtn = findViewById(R.id.scan_qr_button);
+        discoverBtn = findViewById(R.id.auto_discover_button);
         statusText = findViewById(R.id.status_text);
 
         codeInput.setText(prefs.getString("last_code", ""));
@@ -44,6 +46,46 @@ public class ConnectActivity extends Activity {
         remoteBtn.setOnClickListener(v -> connectRemote());
         lanBtn.setOnClickListener(v -> connectLan());
         scanBtn.setOnClickListener(v -> openScanner());
+        discoverBtn.setOnClickListener(v -> startAutoDiscovery());
+    }
+
+    // ===== 局域网自动发现（mDNS） =====
+
+    private void startAutoDiscovery() {
+        statusText.setText("正在自动发现桌面端…");
+        discoverBtn.setEnabled(false);
+        if (mdnsDiscover != null) mdnsDiscover.stopDiscovery();
+        mdnsDiscover = new MDNSDiscover(this);
+        mdnsDiscover.setListener(new MDNSDiscover.DiscoveryListener() {
+            @Override
+            public void onDesktopFound(String host, int port, String name) {
+                runOnUiThread(() -> {
+                    statusText.setText("发现: " + name + " (" + host + ":" + port + ")");
+                    hostInput.setText(host);
+                    portInput.setText(String.valueOf(port));
+                    discoverBtn.setEnabled(true);
+                    // 自动连接
+                    connectLan();
+                });
+            }
+
+            @Override
+            public void onError(String message) {
+                runOnUiThread(() -> {
+                    statusText.setText("自动发现失败: " + message);
+                    discoverBtn.setEnabled(true);
+                });
+            }
+        });
+        mdnsDiscover.startDiscovery();
+
+        // 10 秒超时
+        new android.os.Handler().postDelayed(() -> {
+            if (discoverBtn != null) discoverBtn.setEnabled(true);
+            if (statusText.getText().toString().contains("正在自动发现")) {
+                statusText.setText("未发现桌面端，请手动输入 IP");
+            }
+        }, 10000);
     }
 
     // ===== 远程连接（连接码） =====

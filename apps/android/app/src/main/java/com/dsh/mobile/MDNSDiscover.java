@@ -30,7 +30,7 @@ public class MDNSDiscover {
         try {
             this.nsdManager = (NsdManager) context.getSystemService(Context.NSD_SERVICE);
         } catch (Exception e) {
-            Log.e(TAG, "Failed to get NsdManager: " + e.getMessage());
+            Log.e(TAG, "无法获取 NsdManager: " + e.getMessage());
             this.nsdManager = null;
         }
     }
@@ -39,13 +39,11 @@ public class MDNSDiscover {
         this.listener = listener;
     }
 
-    /**
-     * 开始发现桌面端
-     */
+    /** 开始发现桌面端 */
     public void startDiscovery() {
         if (discovering) return;
         if (nsdManager == null) {
-            if (listener != null) listener.onError("Device does not support mDNS discovery");
+            if (listener != null) listener.onError("设备不支持 mDNS 发现");
             return;
         }
         discovering = true;
@@ -53,7 +51,7 @@ public class MDNSDiscover {
         resolveListener = new NsdManager.ResolveListener() {
             @Override
             public void onResolveFailed(NsdServiceInfo serviceInfo, int errorCode) {
-                Log.e(TAG, "Resolve failed: " + errorCode);
+                Log.e(TAG, "解析失败: " + errorCode);
             }
 
             @Override
@@ -61,7 +59,7 @@ public class MDNSDiscover {
                 String host = serviceInfo.getHost().getHostAddress();
                 int port = serviceInfo.getPort();
                 String name = serviceInfo.getServiceName();
-                Log.d(TAG, "Found: " + name + " at " + host + ":" + port);
+                Log.d(TAG, "发现: " + name + " at " + host + ":" + port);
                 if (listener != null) {
                     listener.onDesktopFound(host, port, name);
                 }
@@ -71,40 +69,35 @@ public class MDNSDiscover {
         discoveryListener = new NsdManager.DiscoveryListener() {
             @Override
             public void onDiscoveryStarted(String regType) {
-                Log.d(TAG, "Discovery started: " + regType);
+                Log.d(TAG, "开始发现: " + regType);
             }
 
             @Override
             public void onServiceFound(NsdServiceInfo serviceInfo) {
-                String name = serviceInfo.getServiceName();
                 String type = serviceInfo.getServiceType();
-                Log.d(TAG, "Service found: " + name + " (" + type + ")");
-                if (type.equals(SERVICE_TYPE)) {
-                    nsdManager.resolveService(serviceInfo, resolveListener);
+                if (type != null && type.equals(SERVICE_TYPE)) {
+                    try { nsdManager.resolveService(serviceInfo, resolveListener); } catch (Exception ignored) {}
                 }
             }
 
             @Override
             public void onServiceLost(NsdServiceInfo serviceInfo) {
-                Log.d(TAG, "Service lost: " + serviceInfo.getServiceName());
+                Log.d(TAG, "服务丢失: " + serviceInfo.getServiceName());
             }
 
             @Override
             public void onDiscoveryStopped(String regType) {
-                Log.d(TAG, "Discovery stopped: " + regType);
                 discovering = false;
             }
 
             @Override
             public void onStartDiscoveryFailed(String regType, int errorCode) {
-                Log.e(TAG, "Start discovery failed: " + errorCode);
                 discovering = false;
-                if (listener != null) listener.onError("Discovery failed: " + errorCode);
+                if (listener != null) listener.onError("发现失败: " + errorCode);
             }
 
             @Override
             public void onStopDiscoveryFailed(String regType, int errorCode) {
-                Log.e(TAG, "Stop discovery failed: " + errorCode);
                 discovering = false;
             }
         };
@@ -112,18 +105,15 @@ public class MDNSDiscover {
         try {
             nsdManager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discoveryListener);
         } catch (Exception e) {
-            Log.e(TAG, "Start discovery exception: " + e.getMessage());
             discovering = false;
-            if (listener != null) listener.onError("Discover failed: " + e.getMessage());
+            if (listener != null) listener.onError("启动发现异常: " + e.getMessage());
         }
     }
 
-    /**
-     * 停止发现
-     */
+    /** 停止发现 */
     public void stopDiscovery() {
         if (nsdManager != null && discoveryListener != null && discovering) {
-            nsdManager.stopServiceDiscovery(discoveryListener);
+            try { nsdManager.stopServiceDiscovery(discoveryListener); } catch (Exception ignored) {}
         }
         discovering = false;
     }

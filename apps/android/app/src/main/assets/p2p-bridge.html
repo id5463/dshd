@@ -34,7 +34,16 @@ function connectToDesktop(desktopPeerId) {
           peer = new SimplePeer({
             initiator: false,
             trickle: false,
-            config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }
+            config: {
+              iceServers: [
+                { urls: 'stun:stun.l.google.com:19302' },
+                { urls: 'stun:openrelay.metered.ca:80' },
+                // 免费 TURN（无需注册）：解决对称 NAT（4G）打洞失败
+                { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
+                { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
+                { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' },
+              ]
+            }
           });
           peer.on('signal', function(answerData) {
             mqttClient.publish(TOPIC_ANSWER, JSON.stringify({ type: 'answer', data: answerData }));

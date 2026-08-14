@@ -136,6 +136,16 @@
             android:textColor="#FFFFFF"
             android:background="#0f3460" />
 
+        <Button
+            android:id="@+id/auto_discover_button"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="8dp"
+            android:text="🔍 自动发现（局域网）"
+            android:textSize="16sp"
+            android:textColor="#FFFFFF"
+            android:background="#3a3f5c" />
+
         <TextView
             android:id="@+id/status_text"
             android:layout_width="match_parent"
