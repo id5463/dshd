@@ -607,6 +607,20 @@ function waitForDsh(host, port, timeoutMs = 30000) {
   })
 }
 
+/** 轮询等 DSH 起来；超时返回 false 而非抛错（用于启动前探测已有实例） */
+function waitForDshOrTimeout(host, port, timeoutMs) {
+  const start = Date.now()
+  return new Promise((resolve) => {
+    const check = async () => {
+      const running = await isDshRunning(host, port)
+      if (running) { resolve(true); return }
+      if (Date.now() - start > timeoutMs) { resolve(false); return }
+      setTimeout(check, 500)
+    }
+    check()
+  })
+}
+
 function startDshInBackground(host, port, runtime, loading) {
   return new Promise((resolve, reject) => {
     const devDsh = findDshCommand()
@@ -872,8 +886,10 @@ app.whenReady().then(async () => {
   // UPnP 自动开端口 + 拿公网 IP（零配置远程）
   setupRemoteAccess()
 
-  const alreadyRunning = await isDshRunning(host, port)
-  if (alreadyRunning) {
+  // 启动前先轮询等待：DSH 可能在重启后的启动中（端口未就绪），
+  // 避免两个实例同时 boot 同一个 profile 导致 include 插件冲突
+  const waitForExisting = await waitForDshOrTimeout(host, port, 15000)
+  if (waitForExisting) {
     console.log('DSH Desktop: DSH already running, connecting...')
     createWindow()
   } else if (store.get('autoStartDsh')) {
@@ -890,7 +906,16 @@ app.whenReady().then(async () => {
     } catch (err) {
       console.error('DSH Desktop: Failed to start DSH:', err.message)
       loading.close()
-      createWindow()
+      // spawn 失败或端口被抢 → 再等一次，连已存在的实例
+      setTimeout(async () => {
+        const up = await isDshRunning(host, port)
+        if (up) {
+          console.log('DSH Desktop: 检测到已有 DSH 实例，直接连接')
+          createWindow()
+        } else {
+          createWindow() // 显示错误页
+        }
+      }, 3000)
     }
   } else {
     createWindow()
