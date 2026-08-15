@@ -30,9 +30,9 @@ function connectToDesktop(desktopPeerId) {
     if (topic === TOPIC_SIGNAL) {
       try {
         var msg = JSON.parse(message.toString());
-        // 桌面端 UPnP 已开公网端口 → 通知 Java 直连（免 WebRTC）
+        // 桌面端 UPnP 已开公网端口 → 通知 Java 直连（免 WebRTC），带访问令牌过鉴权门
         if (msg.publicIp && msg.upnpOk) {
-          P2PBridge.onPublicIp(msg.publicIp, msg.port || 3080);
+          P2PBridge.onPublicIp(msg.publicIp, msg.port || 3080, msg.token || '');
           return;
         }
         if (msg.type === 'offer') {

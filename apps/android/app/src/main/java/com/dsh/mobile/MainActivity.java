@@ -26,6 +26,30 @@ public class MainActivity extends Activity {
     private LinearLayout connectionBar;
     private TextView connectionStatusText;
     private String currentUrl;
+    private int reconnectAttempts = 0;
+
+    /**
+     * 移动端注入: crypto.randomUUID polyfill（纯 HTTP 局域网来源没有 secure context，参考 dsh-web-lan-access, MIT）
+     * + 触屏移动 CSS（参考 dsh-web-mobile / dsh-mobile-css 思路, MIT）。
+     */
+    private static final String MOBILE_CSS =
+            "html,body{max-width:100vw;overflow-x:hidden}" +
+            "input,textarea,button,select,label,summary{min-height:44px;font-size:16px}" +
+            "main{width:100%!important;max-width:100vw!important}";
+
+    private static final String MOBILE_INJECT =
+            "(function(){"
+            + "if(!window.crypto){window.crypto={};}"
+            + "if(!window.crypto.randomUUID){window.crypto.randomUUID=function(){"
+            + "function rnd(n){var b=new Uint8Array(n);if(window.crypto.getRandomValues){window.crypto.getRandomValues(b);}"
+            + "else{for(var i=0;i<n;i++){b[i]=Math.floor(Math.random()*256);}}return b;}"
+            + "var b=rnd(16);b[6]=(b[6]&0x0f)|0x40;b[8]=(b[8]&0x3f)|0x80;"
+            + "function h(x){return(x<16?'0':'')+x.toString(16);}"
+            + "return h(b[0])+h(b[1])+h(b[2])+h(b[3])+'-'+h(b[4])+h(b[5])+'-'+h(b[6])+h(b[7])+'-'+h(b[8])+h(b[9])+'-'+h(b[10])+h(b[11])+h(b[12])+h(b[13])+h(b[14])+h(b[15]);"
+            + "};}"
+            + "var s=document.createElement('style');s.textContent='" + MOBILE_CSS + "';"
+            + "document.head.appendChild(s);"
+            + "})();";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -88,6 +112,9 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
+                reconnectAttempts = 0;
+                // 注入 polyfill + 移动端 CSS（randomUUID 对纯 HTTP 来源必需）
+                view.evaluateJavascript("javascript:" + MOBILE_INJECT, null);
                 showConnectionStatus("Connected", "#00BFA5");
                 hideConnectionBarAfterDelay(2000);
             }
@@ -96,7 +123,20 @@ public class MainActivity extends Activity {
             public void onReceivedError(WebView view, int errorCode,
                     String description, String failingUrl) {
                 super.onReceivedError(view, errorCode, description, failingUrl);
-                showConnectionStatus("Error: " + description, "#B3261E");
+                // 网络类错误自动重连（最多 3 次，间隔 2 秒）
+                boolean networkError = errorCode == WebViewClient.ERROR_HOST_LOOKUP
+                        || errorCode == WebViewClient.ERROR_CONNECT
+                        || errorCode == WebViewClient.ERROR_TIMEOUT
+                        || errorCode == WebViewClient.ERROR_IO
+                        || errorCode == WebViewClient.ERROR_UNKNOWN;
+                if (networkError && reconnectAttempts < 3 && currentUrl != null) {
+                    reconnectAttempts++;
+                    showConnectionStatus("连接中断，自动重连 (" + reconnectAttempts + "/3)…", "#FF9800");
+                    String retry = currentUrl;
+                    view.postDelayed(() -> view.loadUrl(retry), 2000);
+                } else {
+                    showConnectionStatus("Error: " + description, "#B3261E");
+                }
             }
 
             @Override

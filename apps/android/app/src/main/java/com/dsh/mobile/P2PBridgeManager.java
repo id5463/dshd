@@ -18,8 +18,8 @@ public class P2PBridgeManager {
     public interface Listener {
         void onConnected();
         void onError(String message);
-        /** 桌面端 UPnP 已开公网端口，可直接直连（免 WebRTC） */
-        default void onDirectConnect(String publicIp, int port) {}
+        /** 桌面端 UPnP 已开公网端口，可直接直连（免 WebRTC）；token 用于通过桌面端鉴权门 */
+        default void onDirectConnect(String publicIp, int port, String token) {}
     }
 
     public interface ResponseCallback {
@@ -129,9 +129,9 @@ public class P2PBridgeManager {
         }
 
         @JavascriptInterface
-        public void onPublicIp(String publicIp, int port) {
+        public void onPublicIp(String publicIp, int port, String token) {
             Log.d(TAG, "桌面端 UPnP 直连可用: " + publicIp + ":" + port);
-            if (listener != null) listener.onDirectConnect(publicIp, port);
+            if (listener != null) listener.onDirectConnect(publicIp, port, token);
         }
     }
 }

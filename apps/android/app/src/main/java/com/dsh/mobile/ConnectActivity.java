@@ -17,7 +17,7 @@ public class ConnectActivity extends Activity {
     private static final int REQ_SCAN = 1;
 
     private EditText codeInput, hostInput, portInput;
-    private Button remoteBtn, lanBtn, scanBtn, discoverBtn;
+    private Button remoteBtn, lanBtn, scanBtn, discoverBtn, speedBtn;
     private TextView statusText;
     private SharedPreferences prefs;
     private P2PBridgeManager bridgeManager;
@@ -37,6 +37,7 @@ public class ConnectActivity extends Activity {
         lanBtn = findViewById(R.id.lan_connect_button);
         scanBtn = findViewById(R.id.scan_qr_button);
         discoverBtn = findViewById(R.id.auto_discover_button);
+        speedBtn = findViewById(R.id.speed_test_button);
         statusText = findViewById(R.id.status_text);
 
         codeInput.setText(prefs.getString("last_code", ""));
@@ -47,6 +48,73 @@ public class ConnectActivity extends Activity {
         lanBtn.setOnClickListener(v -> connectLan());
         scanBtn.setOnClickListener(v -> openScanner());
         discoverBtn.setOnClickListener(v -> startAutoDiscovery());
+        speedBtn.setOnClickListener(v -> speedTestConnect());
+    }
+
+    /** 已保存的访问令牌 → URL 查询串（桌面端鉴权门用）；无则返回空串 */
+    private String tokenQuery() {
+        String t = prefs.getString("last_token", "");
+        return t.isEmpty() ? "" : "?token=" + t;
+    }
+
+    /** 保存令牌（二维码 / mDNS / UPnP offer / 测速来源） */
+    private void saveToken(String token) {
+        if (token != null && !token.isEmpty()) {
+            prefs.edit().putString("last_token", token).apply();
+        }
+    }
+
+    // ===== 测速自动选择（多服务器，参考 dsh-Remote, MIT） =====
+
+    private void speedTestConnect() {
+        statusText.setText("正在测速…");
+        speedBtn.setEnabled(false);
+        new Thread(() -> {
+            final String[] bestHost = { null };
+            final int[] bestPort = { 0 };
+            final long[] bestMs = { Long.MAX_VALUE };
+            final String[] bestToken = { "" };
+            try {
+                org.json.JSONArray arr = new org.json.JSONArray(prefs.getString("servers", "[]"));
+                for (int i = 0; i < arr.length(); i++) {
+                    org.json.JSONObject s = arr.getJSONObject(i);
+                    String host = s.optString("host", "");
+                    int port = s.optInt("port", 3080);
+                    if (host.isEmpty()) continue;
+                    long t0 = System.currentTimeMillis();
+                    boolean ok = pingHost(host, port);
+                    long ms = System.currentTimeMillis() - t0;
+                    android.util.Log.d("SpeedTest", host + ":" + port + " = " + (ok ? ms + "ms" : "不可达"));
+                    if (ok && ms < bestMs[0]) {
+                        bestMs[0] = ms; bestHost[0] = host; bestPort[0] = port;
+                        bestToken[0] = s.optString("token", "");
+                    }
+                }
+            } catch (Exception e) {
+                android.util.Log.e("SpeedTest", "测速失败: " + e.getMessage());
+            }
+            runOnUiThread(() -> {
+                speedBtn.setEnabled(true);
+                if (bestHost[0] == null) {
+                    statusText.setText("测速完成：没有可用服务器（先在设置里添加）");
+                } else {
+                    statusText.setText("测速完成，选择最快: " + bestHost[0] + ":" + bestPort[0] + "（" + bestMs[0] + "ms）");
+                    hostInput.setText(bestHost[0]);
+                    portInput.setText(String.valueOf(bestPort[0]));
+                    saveToken(bestToken[0]);
+                    connectLan();
+                }
+            });
+        }).start();
+    }
+
+    private boolean pingHost(String host, int port) {
+        try (java.net.Socket s = new java.net.Socket()) {
+            s.connect(new java.net.InetSocketAddress(host, port), 2000);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     // ===== 局域网自动发现（mDNS） =====
@@ -58,12 +126,13 @@ public class ConnectActivity extends Activity {
         mdnsDiscover = new MDNSDiscover(this);
         mdnsDiscover.setListener(new MDNSDiscover.DiscoveryListener() {
             @Override
-            public void onDesktopFound(String host, int port, String name) {
+            public void onDesktopFound(String host, int port, String name, String token) {
                 runOnUiThread(() -> {
                     statusText.setText("发现: " + name + " (" + host + ":" + port + ")");
                     hostInput.setText(host);
                     portInput.setText(String.valueOf(port));
                     discoverBtn.setEnabled(true);
+                    saveToken(token);
                     // 自动连接
                     connectLan();
                 });
@@ -102,8 +171,9 @@ public class ConnectActivity extends Activity {
         bridgeManager = new P2PBridgeManager(this);
         bridgeManager.connect(peerId, new P2PBridgeManager.Listener() {
             @Override
-            public void onDirectConnect(String publicIp, int port) {
+            public void onDirectConnect(String publicIp, int port, String token) {
                 // 桌面端 UPnP 已开公网端口 → 直接连，免 WebRTC
+                saveToken(token);
                 runOnUiThread(() -> {
                     statusText.setText("UPnP 直连: " + publicIp + ":" + port + " …");
                     connectDirect(publicIp, port);
@@ -135,12 +205,12 @@ public class ConnectActivity extends Activity {
         });
     }
 
-    /** UPnP 直连：走手机代理 → 公网 IP（和局域网一样的流程） */
+    /** UPnP 直连：走手机代理 → 公网 IP（和局域网一样的流程，带令牌过鉴权门） */
     private void connectDirect(String publicIp, int port) {
         LocalProxyServer.startLan(publicIp, port, new LocalProxyServer.ProxyListener() {
             @Override
             public void onStarted(int localPort) {
-                runOnUiThread(() -> openMain("http://127.0.0.1:" + localPort));
+                runOnUiThread(() -> openMain("http://127.0.0.1:" + localPort + tokenQuery()));
             }
 
             @Override
@@ -165,7 +235,7 @@ public class ConnectActivity extends Activity {
         LocalProxyServer.startLan(host, port, new LocalProxyServer.ProxyListener() {
             @Override
             public void onStarted(int localPort) {
-                runOnUiThread(() -> openMain("http://127.0.0.1:" + localPort));
+                runOnUiThread(() -> openMain("http://127.0.0.1:" + localPort + tokenQuery()));
             }
 
             @Override
@@ -219,12 +289,20 @@ public class ConnectActivity extends Activity {
         if (requestCode == REQ_SCAN && resultCode == RESULT_OK && data != null) {
             String result = data.getStringExtra("SCAN_RESULT");
             if (result != null) {
-                // 二维码可能是 http://IP:PORT、dsh-XXXX 或 {"url":"...","peerId":"..."}
+                // 二维码可能是 http://IP:PORT、dsh-XXXX 或 {"url":"...","peerId":"...","token":"..."}
                 if (result.startsWith("http://") || result.startsWith("https://")) {
                     try {
                         java.net.URL url = new java.net.URL(result);
                         hostInput.setText(url.getHost());
                         portInput.setText(String.valueOf(url.getPort() > 0 ? url.getPort() : 3080));
+                        // 提取 ?token=（桌面端 LAN 地址可携带令牌）
+                        String q = url.getQuery();
+                        if (q != null) {
+                            for (String pair : q.split("&")) {
+                                String[] kv = pair.split("=", 2);
+                                if (kv.length == 2 && kv[0].equals("token")) saveToken(kv[1]);
+                            }
+                        }
                         statusText.setText("扫码成功，填入局域网: " + url.getHost());
                     } catch (Exception e) {
                         hostInput.setText(result);
@@ -233,13 +311,29 @@ public class ConnectActivity extends Activity {
                     try {
                         org.json.JSONObject json = new org.json.JSONObject(result);
                         String peerId = json.optString("peerId", "");
+                        String lanUrl = json.optString("url", "");
+                        String token = json.optString("token", "");
+                        if (!lanUrl.isEmpty()) {
+                            // 桌面端二维码带局域网地址 + 令牌 → 直接填入并自动连接（扫码即连）
+                            try {
+                                java.net.URL u = new java.net.URL(lanUrl);
+                                hostInput.setText(u.getHost());
+                                portInput.setText(String.valueOf(u.getPort() > 0 ? u.getPort() : 3080));
+                                saveToken(token);
+                                statusText.setText("扫码成功，自动连接: " + u.getHost() + (token.isEmpty() ? "（无令牌，可能需输入连接码）" : ""));
+                                connectLan();
+                                return;
+                            } catch (Exception e2) {
+                                hostInput.setText(lanUrl);
+                            }
+                        }
                         if (!peerId.isEmpty()) {
                             codeInput.setText(peerId.replace("dsh-", ""));
                             statusText.setText("扫码成功，填入连接码: " + peerId.replace("dsh-", ""));
                         }
                     } catch (Exception ignored) {
                         codeInput.setText(result.replace("dsh-", ""));
-                        statusText.setText("扫码成功，填入连接码: " + result.replace("dsh-", ""));
+                        statusText.setText("扫码成功: " + result.replace("dsh-", ""));
                     }
                 } else {
                     codeInput.setText(result.replace("dsh-", ""));

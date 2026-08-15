@@ -11,7 +11,7 @@ import android.util.Log;
 public class MDNSDiscover {
 
     public interface DiscoveryListener {
-        void onDesktopFound(String host, int port, String name);
+        void onDesktopFound(String host, int port, String name, String token);
         void onError(String message);
     }
 
@@ -59,9 +59,16 @@ public class MDNSDiscover {
                 String host = serviceInfo.getHost().getHostAddress();
                 int port = serviceInfo.getPort();
                 String name = serviceInfo.getServiceName();
-                Log.d(TAG, "发现: " + name + " at " + host + ":" + port);
+                // TXT 记录里读访问令牌（桌面端 mDNS 广播 token=xxx）
+                String token = "";
+                try {
+                    java.util.Map<String, byte[]> attrs = serviceInfo.getAttributes();
+                    byte[] t = attrs != null ? attrs.get("token") : null;
+                    if (t != null) token = new String(t, "UTF-8");
+                } catch (Exception ignored) {}
+                Log.d(TAG, "发现: " + name + " at " + host + ":" + port + " token=" + (token.isEmpty() ? "(无)" : "有"));
                 if (listener != null) {
-                    listener.onDesktopFound(host, port, name);
+                    listener.onDesktopFound(host, port, name, token);
                 }
             }
         };

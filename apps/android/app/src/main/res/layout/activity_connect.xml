@@ -146,6 +146,16 @@
             android:textColor="#FFFFFF"
             android:background="#3a3f5c" />
 
+        <Button
+            android:id="@+id/speed_test_button"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="8dp"
+            android:text="⚡ 测速自动选择（多服务器）"
+            android:textSize="16sp"
+            android:textColor="#FFFFFF"
+            android:background="#7B1FA2" />
+
         <TextView
             android:id="@+id/status_text"
             android:layout_width="match_parent"
