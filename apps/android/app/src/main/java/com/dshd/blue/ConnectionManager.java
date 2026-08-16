@@ -1,4 +1,4 @@
-package com.dsh.mobile;
+package com.dshd.blue;
 
 /**
  * Manages connection state to the DSH server.

@@ -104,7 +104,7 @@ function createGate(opts) {
       'p{font-size:13px;color:#a0a0b0;margin-bottom:20px}' +
       'input{width:100%;padding:12px;border-radius:8px;border:1px solid #0f3460;background:#0f3460;' +
       'color:#fff;font-size:18px;text-align:center;letter-spacing:2px;margin-bottom:12px;outline:none}' +
-      'button{width:100%;padding:12px;border:none;border-radius:8px;background:#1a73e8;color:#fff;' +
+      'button{width:100%;padding:12px;border:none;border-radius:8px;background:#dc3545;color:#fff;' +
       'font-size:15px;cursor:pointer}' +
       '.err{color:#ef9a9a;font-size:13px;margin-bottom:12px;display:none}' +
       '</style></head><body><div class="card">' +

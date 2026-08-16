@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
-// Expose DSH Desktop API to the renderer process
+// Expose dshd Red API to the renderer process
 contextBridge.exposeInMainWorld('dshDesktop', {
   // Platform info
   platform: process.platform,

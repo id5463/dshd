@@ -2,7 +2,7 @@
 const locales = {
   zh: {
     // 菜单
-    menu_dsh: 'DSH Desktop',
+    menu_dsh: 'dshd Red',
     menu_remote_connection: '远程连接...',
     menu_providers: '供应商管理...',
     menu_restart_server: '重启 DSH 服务器',
@@ -21,15 +21,15 @@ const locales = {
     menu_reset_zoom: '重置缩放',
     menu_fullscreen: '全屏',
     menu_help: '帮助',
-    menu_about: '关于 DSH Desktop',
+    menu_about: '关于 dshd Red',
     menu_language: '语言',
     menu_lang_zh: '中文',
     menu_lang_en: 'English',
 
     // 关于对话框
-    about_title: '关于 DSH Desktop',
-    about_message: 'DSH Desktop v1.0.0',
-    about_detail: 'DeepSeek Harness 桌面版\n\n基于 Electron 的原生桌面应用。\n支持 PeerJS 远程连接，手机 App 可通过 P2P 连接码访问。',
+    about_title: '关于 dshd Red',
+    about_message: 'dshd Red v1.0.0',
+    about_detail: 'dshd Red — DeepSeek Harness 桌面端\n\n基于 Electron 的原生桌面应用。\n支持远程连接，dshd Blue（手机端）可通过连接码/二维码访问。',
 
     // 系统托盘
     tray_show: '显示窗口',
@@ -49,7 +49,7 @@ const locales = {
 
     // 连接窗口
     conn_title: '远程连接',
-    conn_subtitle: '在 DSH Mobile App 中输入连接码，或扫描二维码',
+    conn_subtitle: '在 dshd Blue App 中输入连接码，或扫描二维码',
     conn_code_hint: '在手机上输入此连接码',
     conn_qr_hint: '或用手机扫描二维码',
     conn_lan: '局域网连接',
@@ -82,11 +82,11 @@ const locales = {
     error_hint: '启动 DSH: dsh --profile web',
 
     // 应用标题
-    app_title: 'DSH Desktop',
+    app_title: 'dshd Red',
   },
 
   en: {
-    menu_dsh: 'DSH Desktop',
+    menu_dsh: 'dshd Red',
     menu_remote_connection: 'Remote Connection...',
     menu_providers: 'Provider Manager...',
     menu_restart_server: 'Restart DSH Server',
@@ -105,14 +105,14 @@ const locales = {
     menu_reset_zoom: 'Reset Zoom',
     menu_fullscreen: 'Fullscreen',
     menu_help: 'Help',
-    menu_about: 'About DSH Desktop',
+    menu_about: 'About dshd Red',
     menu_language: 'Language',
     menu_lang_zh: '中文',
     menu_lang_en: 'English',
 
-    about_title: 'About DSH Desktop',
-    about_message: 'DSH Desktop v1.0.0',
-    about_detail: 'DeepSeek Harness Desktop GUI\n\nA native Electron desktop app.\nSupports PeerJS remote connection via DSH Mobile app.',
+    about_title: 'About dshd Red',
+    about_message: 'dshd Red v1.0.0',
+    about_detail: 'dshd Red — DeepSeek Harness desktop GUI\n\nA native Electron desktop app.\nRemote connection via dshd Blue (mobile) using connection code/QR.',
 
     tray_show: 'Show Window',
     tray_remote: 'Remote Connection...',
@@ -128,7 +128,7 @@ const locales = {
     notify_done_body: 'finished — click to view',
 
     conn_title: 'Remote Connection',
-    conn_subtitle: 'Enter the connection code in DSH Mobile app, or scan the QR code',
+    conn_subtitle: 'Enter the connection code in dshd Blue app, or scan the QR code',
     conn_code_hint: 'Enter this code on your phone',
     conn_qr_hint: 'Or scan the QR code with your phone',
     conn_lan: 'LAN Connection',
@@ -158,7 +158,7 @@ const locales = {
     error_retry: 'Retry Connection',
     error_hint: 'Start DSH: dsh --profile web',
 
-    app_title: 'DSH Desktop',
+    app_title: 'dshd Red',
   },
 }
 

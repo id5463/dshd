@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">DSH Mobile</string>
-    <string name="app_description">DeepSeek Harness Mobile Client</string>
+    <string name="app_name">dshd Blue</string>
+    <string name="app_description">DeepSeek Harness Mobile Client (dshd Blue)</string>
     <string name="settings">设置</string>
     <string name="host_label">主机地址</string>
     <string name="port_label">端口</string>
@@ -18,13 +18,13 @@
     <string name="default_host">127.0.0.1</string>
     <string name="default_port">3080</string>
     <string name="scan_qr">扫描二维码</string>
-    <string name="about">关于 DSH Mobile</string>
+    <string name="about">关于 dshd Blue</string>
     <string name="version_info">版本 1.0.0</string>
     <string name="refresh">刷新</string>
     <string name="open_in_browser">在浏览器中打开</string>
 
     <!-- 连接界面 -->
-    <string name="connect_title">连接桌面端</string>
+    <string name="connect_title">连接桌面端 (dshd Red)</string>
     <string name="connect_subtitle">输入桌面端显示的连接码，或通过局域网直连</string>
     <string name="code_label">连接码</string>
     <string name="code_hint">dsh-XXXX</string>

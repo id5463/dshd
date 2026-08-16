@@ -12,7 +12,7 @@ const { createGate } = require('./lan-gate.js')
 // 社区功能集成 (MIT): dsh-Remote 网关 (Blank-not-black/dsh-Remote)
 const REMOTE_GATEWAY = path.join(__dirname, 'gateway', 'gateway.js')
 // 自动更新来源: 本产品公开仓库
-const UPDATE_REPO = 'id5463/dsh-desktop-mobile'
+const UPDATE_REPO = 'id5463/dshd'
 
 const store = new Store({
   defaults: {
@@ -113,32 +113,32 @@ function startSignalEndpoint() {
     signalServer.listen(0, '127.0.0.1', () => {
       const signalPort = signalServer.address().port
       store.set('signalPort', signalPort)
-      console.log(`DSH Desktop: Signal endpoint on port ${signalPort}`)
+      console.log(`dshd Red: Signal endpoint on port ${signalPort}`)
     })
 
     app.on('before-quit', () => { try { signalServer.close() } catch(e) {} })
   } catch (err) {
-    console.log('DSH Desktop: Signal endpoint failed:', err.message)
+    console.log('dshd Red: Signal endpoint failed:', err.message)
   }
 }
 
 // IPC: SDP 信号数据（从 renderer 发来）
 ipcMain.on('p2p-signal', (event, data) => {
   signalOffer = data
-  console.log('DSH Desktop: SDP signal received')
+  console.log('dshd Red: SDP signal received')
 })
 
 // IPC: 新连接
 ipcMain.on('p2p-connection', (event, { peerId, type }) => {
   connectedPhones[peerId] = { type, connectedAt: new Date() }
-  console.log(`DSH Desktop: Phone connected: ${peerId}`)
+  console.log(`dshd Red: Phone connected: ${peerId}`)
   if (mainWindow) mainWindow.webContents.send('p2p-status', { peerId, connected: Object.keys(connectedPhones) })
 })
 
 // IPC: 断开
 ipcMain.on('p2p-disconnected', (event, connId) => {
   delete connectedPhones[connId]
-  console.log(`DSH Desktop: Phone disconnected: ${connId}`)
+  console.log(`dshd Red: Phone disconnected: ${connId}`)
   if (mainWindow) mainWindow.webContents.send('p2p-status', { peerId: store.get('peerId'), connected: Object.keys(connectedPhones) })
 })
 
@@ -170,7 +170,7 @@ ipcMain.on('p2p-http-request', (event, { requestId, method, path: reqPath, heade
   })
 
   proxyReq.on('error', (err) => {
-    console.error('DSH Desktop: Proxy error:', err.message)
+    console.error('dshd Red: Proxy error:', err.message)
     if (p2pBridge) {
       p2pBridge.webContents.send('p2p-http-response', {
         requestId,
@@ -193,7 +193,7 @@ ipcMain.on('p2p-connections-list', (event, conns) => {
 // 生成二维码数据 URL
 async function generateQRDataURL(text) {
   try {
-    return await QRCode.toDataURL(text, { width: 300, margin: 2, color: { dark: '#1a73e8', light: '#ffffff' } })
+    return await QRCode.toDataURL(text, { width: 300, margin: 2, color: { dark: '#dc3545', light: '#ffffff' } })
   } catch {
     return null
   }
@@ -206,7 +206,7 @@ function startMDNS() {
     const mdns = require('multicast-dns')()
     const port = store.get('port')
     const lanIp = getLanIp()
-    const name = 'DSH Desktop'
+    const name = 'dshd Red'
 
     function announce() {
       try {
@@ -226,11 +226,11 @@ function startMDNS() {
 
     announce()
     const interval = setInterval(announce, 30000)
-    console.log(`DSH Desktop: mDNS advertising ${lanIp}:${port}`)
+    console.log(`dshd Red: mDNS advertising ${lanIp}:${port}`)
 
     app.on('before-quit', () => { clearInterval(interval); try { mdns.destroy() } catch(e) {} })
   } catch (err) {
-    console.log('DSH Desktop: mDNS init failed:', err.message)
+    console.log('dshd Red: mDNS init failed:', err.message)
   }
 }
 
@@ -242,11 +242,11 @@ function startPeerServer(port = 9000) {
     let httpServer = null
     PeerServer({ port, path: '/peerjs' }, (server) => { httpServer = server })
     peerServerPort = port
-    console.log(`DSH Desktop: PeerJS signaling server started on port ${port}`)
+    console.log(`dshd Red: PeerJS signaling server started on port ${port}`)
     store.set('peerServerPort', port)
     app.on('before-quit', () => { try { httpServer && httpServer.close() } catch(e) {} })
   } catch (err) {
-    console.log('DSH Desktop: PeerJS server init failed:', err.message)
+    console.log('dshd Red: PeerJS server init failed:', err.message)
   }
 }
 
@@ -325,7 +325,7 @@ function startLanProxy() {
         proxyReq.on('error', () => { res.statusCode = 502; res.end() })
         req.pipe(proxyReq)
       } catch (e) {
-        console.log('DSH Desktop: LAN proxy handler error:', e.message)
+        console.log('dshd Red: LAN proxy handler error:', e.message)
         if (!res.headersSent) { res.statusCode = 500; res.end() }
       }
     })
@@ -363,18 +363,18 @@ function startLanProxy() {
     // 不注册处理器就会抛 Uncaught Exception 崩溃。
     server.on('error', (err) => {
       if (err.code === 'EADDRINUSE') {
-        console.log(`DSH Desktop: LAN proxy already running on ${lanIp}:${targetPort}, reusing existing`)
+        console.log(`dshd Red: LAN proxy already running on ${lanIp}:${targetPort}, reusing existing`)
       } else {
-        console.log('DSH Desktop: LAN proxy error:', err.code || err.message)
+        console.log('dshd Red: LAN proxy error:', err.code || err.message)
       }
     })
 
     server.listen(targetPort, lanIp, () => {
-      console.log(`DSH Desktop: LAN proxy on ${lanIp}:${targetPort}`)
+      console.log(`dshd Red: LAN proxy on ${lanIp}:${targetPort}`)
     })
     app.on('before-quit', () => { try { server.close() } catch(e) {} })
   } catch (err) {
-    console.log('DSH Desktop: LAN proxy failed:', err.message)
+    console.log('dshd Red: LAN proxy failed:', err.message)
   }
 }
 
@@ -561,9 +561,9 @@ function upnpSoap(host, path, action, body) {
 async function upnpAddMapping(port, lanIp) {
   try {
     const location = await upnpDiscover()
-    if (!location) { console.log('DSH Desktop: UPnP 路由器未发现'); return false }
+    if (!location) { console.log('dshd Red: UPnP 路由器未发现'); return false }
     const ctrl = await upnpGetControl(location)
-    if (!ctrl) { console.log('DSH Desktop: UPnP 无 WANIPConnection 服务'); return false }
+    if (!ctrl) { console.log('dshd Red: UPnP 无 WANIPConnection 服务'); return false }
 
     const ns = 'urn:schemas-upnp-org:service:WANIPConnection:1'
     const body = '<?xml version="1.0"?>' +
@@ -571,18 +571,18 @@ async function upnpAddMapping(port, lanIp) {
       '<s:Body><u:AddPortMapping xmlns:u="' + ns + '">' +
       '<NewRemoteHost></NewRemoteHost><NewExternalPort>' + port + '</NewExternalPort><NewProtocol>TCP</NewProtocol>' +
       '<NewInternalPort>' + port + '</NewInternalPort><NewInternalClient>' + lanIp + '</NewInternalClient>' +
-      '<NewEnabled>1</NewEnabled><NewPortMappingDescription>DSH-Desktop</NewPortMappingDescription><NewLeaseDuration>0</NewLeaseDuration>' +
+      '<NewEnabled>1</NewEnabled><NewPortMappingDescription>dshd-Red</NewPortMappingDescription><NewLeaseDuration>0</NewLeaseDuration>' +
       '</u:AddPortMapping></s:Body></s:Envelope>'
     const r = await upnpSoap(ctrl.host, ctrl.path, ns + '#AddPortMapping', body)
     if (r && r.status === 200 && !r.body.includes('UPnPError')) {
       upnpOk = true
-      console.log(`DSH Desktop: ✅ UPnP 端口 ${port} 已映射到 ${lanIp}（公网可达）`)
+      console.log(`dshd Red: ✅ UPnP 端口 ${port} 已映射到 ${lanIp}（公网可达）`)
       return true
     }
-    console.log('DSH Desktop: UPnP 添加映射失败:', r ? r.body.match(/<errorDescription>(.*?)<\/errorDescription>/)?.[1] : '无响应')
+    console.log('dshd Red: UPnP 添加映射失败:', r ? r.body.match(/<errorDescription>(.*?)<\/errorDescription>/)?.[1] : '无响应')
     return false
   } catch (e) {
-    console.log('DSH Desktop: UPnP 异常:', e.message)
+    console.log('dshd Red: UPnP 异常:', e.message)
     return false
   }
 }
@@ -596,7 +596,7 @@ async function setupRemoteAccess() {
   }
   await getPublicIP()
   if (publicIp) {
-    console.log(`DSH Desktop: 公网 IP ${publicIp}:${port}${upnpOk ? '（UPnP 已开端口，手机可直连）' : '（UPnP 不可用）'}`)
+    console.log(`dshd Red: 公网 IP ${publicIp}:${port}${upnpOk ? '（UPnP 已开端口，手机可直连）' : '（UPnP 不可用）'}`)
   }
   // 把公网 IP + 访问令牌通知桥接，随 offer 发布给手机
   if (p2pBridge && !p2pBridge.isDestroyed()) {
@@ -676,13 +676,13 @@ function startDshInBackground(host, port, runtime, loading) {
         command = devDsh
         commandArgs = args
       }
-      console.log(`DSH Desktop: Starting "${command} ${commandArgs.join(' ')}"`)
+      console.log(`dshd Red: Starting "${command} ${commandArgs.join(' ')}"`)
     } else if (runtime) {
       // npx 方式（自动下载 DSH）
       sendBootProgress(loading, { step: 2, text: '通过 npx 准备 DSH（首次会下载）…', percent: 60 })
       command = runtime.npm || 'npm'
       commandArgs = ['exec', '-y', '@deepseek-ai/dsh', ...args]
-      console.log(`DSH Desktop: Starting "npx @deepseek-ai/dsh ${args.join(' ')}"`)
+      console.log(`dshd Red: Starting "npx @deepseek-ai/dsh ${args.join(' ')}"`)
     } else {
       command = 'dsh'
       commandArgs = args
@@ -714,12 +714,12 @@ function startDshInBackground(host, port, runtime, loading) {
     })
 
     dshProcess.on('error', (err) => {
-      console.error(`DSH Desktop: Failed to start dsh:`, err.message)
+      console.error(`dshd Red: Failed to start dsh:`, err.message)
       reject(err)
     })
 
     dshProcess.on('exit', (code) => {
-      console.log(`DSH Desktop: dsh exited with code ${code}`)
+      console.log(`dshd Red: dsh exited with code ${code}`)
       dshProcess = null
     })
 
@@ -757,20 +757,20 @@ function startRemoteGateway() {
   gatewayProcess.stderr.on('data', (d) => console.error('[gateway] ' + d.toString().trim()))
   gatewayProcess.on('exit', (code) => {
     gatewayProcess = null
-    console.log(`DSH Desktop: Remote 网关退出 (code ${code})`)
+    console.log(`dshd Red: Remote 网关退出 (code ${code})`)
     // 自愈: 意外退出 3 秒后自动拉起 (用户主动停止除外); 启动即崩(存活<2秒)连续发生时停止重试, 避免死循环
     if (!isQuitting && !gatewayStopping) {
       if (Date.now() - startedAt >= 2000) {
         gatewayCrashCount = 0 // 正常运行过 -> 重置崩溃计数
       } else if (++gatewayCrashCount > 3) {
-        console.log('DSH Desktop: 网关连续启动失败, 停止自动重启')
+        console.log('dshd Red: 网关连续启动失败, 停止自动重启')
         return
       }
       clearTimeout(gatewayRestartTimer)
       gatewayRestartTimer = setTimeout(startRemoteGateway, 3000)
     }
   })
-  console.log(`DSH Desktop: Remote 网关已启动 (端口 ${gatewayPort()}, 上游 ${upstream})`)
+  console.log(`dshd Red: Remote 网关已启动 (端口 ${gatewayPort()}, 上游 ${upstream})`)
 }
 
 function stopRemoteGateway() {
@@ -795,7 +795,7 @@ function cmpVersion(a, b) {
 
 function checkForUpdates(silent) {
   const req = https.get('https://api.github.com/repos/' + UPDATE_REPO + '/releases/latest', {
-    headers: { 'user-agent': 'dsh-desktop/' + APP_VERSION, accept: 'application/json' },
+    headers: { 'user-agent': 'dshd-red/' + APP_VERSION, accept: 'application/json' },
     timeout: 8000,
   }, (res) => {
     let body = ''
@@ -805,7 +805,7 @@ function checkForUpdates(silent) {
         const data = JSON.parse(body)
         const ver = String(data.tag_name || data.name || '').replace(/^v/i, '')
         if (ver && cmpVersion(ver, APP_VERSION) > 0) {
-          console.log(`DSH Desktop: 发现新版本 v${ver} (当前 v${APP_VERSION})`)
+          console.log(`dshd Red: 发现新版本 v${ver} (当前 v${APP_VERSION})`)
           const url = data.html_url || ('https://github.com/' + UPDATE_REPO + '/releases')
           dialog.showMessageBox(mainWindow, {
             type: 'info', title: t('about_title'),
@@ -814,7 +814,7 @@ function checkForUpdates(silent) {
             buttons: [t('update_go'), t('update_later')],
           }).then((r) => { if (r.response === 0) shell.openExternal(url) })
         } else if (!silent) {
-          console.log('DSH Desktop: 已是最新版本 v' + APP_VERSION)
+          console.log('dshd Red: 已是最新版本 v' + APP_VERSION)
         }
       } catch (e) { /* 解析失败静默 */ }
     })
@@ -1115,7 +1115,7 @@ function createWindow() {
 
   mainWindow = new BrowserWindow({
     width, height, minWidth: 480, minHeight: 320,
-    title: 'DSH Desktop',
+    title: 'dshd Red',
     webPreferences: {
       nodeIntegration: false, contextIsolation: true,
       webSecurity: false, allowRunningInsecureContent: true,
@@ -1134,7 +1134,7 @@ function createWindow() {
 
   // 渲染进程崩溃自愈: GPU/缓存等瞬态问题 2 秒后自动重载, 不再让窗口停在死状态
   mainWindow.webContents.on('render-process-gone', (_event, details) => {
-    console.log('DSH Desktop: 渲染进程退出 (' + details.reason + '), 2 秒后自动重载')
+    console.log('dshd Red: 渲染进程退出 (' + details.reason + '), 2 秒后自动重载')
     if (isQuitting) return
     setTimeout(() => {
       if (mainWindow && !mainWindow.isDestroyed()) {
@@ -1288,21 +1288,21 @@ app.whenReady().then(async () => {
 
   const alreadyRunning = await isDshRunning(host, port)
   if (alreadyRunning) {
-    console.log('DSH Desktop: DSH already running, connecting...')
+    console.log('dshd Red: DSH already running, connecting...')
     createWindow()
   } else if (store.get('autoStartDsh')) {
-    console.log('DSH Desktop: Starting DSH server...')
+    console.log('dshd Red: Starting DSH server...')
     const loading = createLoadingWindow()
     try {
       // 确保 Node.js 运行时（缺则自动下载，带进度条）
       const runtime = await ensureNodeRuntime(loading)
       // 确保 DSH（开发环境用本地；否则 npx 自动下载）
       await startDshInBackground(host, port, runtime, loading)
-      console.log('DSH Desktop: DSH started, opening window...')
+      console.log('dshd Red: DSH started, opening window...')
       loading.close()
       createWindow()
     } catch (err) {
-      console.error('DSH Desktop: Failed to start DSH:', err.message)
+      console.error('dshd Red: Failed to start DSH:', err.message)
       loading.close()
       createWindow()
     }

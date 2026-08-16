@@ -1,4 +1,4 @@
-package com.dsh.mobile;
+package com.dshd.blue;
 
 import android.content.Context;
 import android.net.nsd.NsdManager;
