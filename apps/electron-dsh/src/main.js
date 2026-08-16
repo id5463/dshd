@@ -664,11 +664,19 @@ function startDshInBackground(host, port, runtime, loading) {
     if (port !== 3080) args.push('--port', String(port))
 
     // 决定启动命令：开发环境用本地 dsh；否则用 npx @deepseek-ai/dsh
+    // [冷启动修复] JS 入口必须用真实 node 运行, 不能用 process.execPath(electron) 跑 CLI
     let command, commandArgs
+    const env = { ...process.env }
     if (devDsh !== 'dsh') {
-      command = devDsh.endsWith('.js') ? process.execPath : devDsh
-      commandArgs = devDsh.endsWith('.js') ? [devDsh, ...args] : args
-      console.log(`DSH Desktop: Starting "${devDsh} ${args.join(' ')}"`)
+      if (devDsh.endsWith('.js')) {
+        command = (runtime && runtime.node) ? runtime.node : process.execPath
+        if (command === process.execPath) env.ELECTRON_RUN_AS_NODE = '1'
+        commandArgs = [devDsh, ...args]
+      } else {
+        command = devDsh
+        commandArgs = args
+      }
+      console.log(`DSH Desktop: Starting "${command} ${commandArgs.join(' ')}"`)
     } else if (runtime) {
       // npx 方式（自动下载 DSH）
       sendBootProgress(loading, { step: 2, text: '通过 npx 准备 DSH（首次会下载）…', percent: 60 })
@@ -687,6 +695,7 @@ function startDshInBackground(host, port, runtime, loading) {
       detached: false,
       stdio: ['ignore', 'pipe', 'pipe'],
       shell: !devDsh || devDsh === 'dsh' || runtime ? (process.platform === 'win32') : false,
+      env,
     })
 
     sendBootProgress(loading, { step: 3, text: '启动 DSH 服务器…', percent: 75 })
