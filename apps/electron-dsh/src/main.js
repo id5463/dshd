@@ -444,13 +444,21 @@ function startWhiteTunnelIfConfigured() {
       WHITE_TUNNEL_TOKEN: cfg.token,
       WHITE_ACCESS_TOKEN: accessToken,
     }
+    // 用系统 node 跑 worker (electron.exe + ELECTRON_RUN_AS_NODE 模式 socket 不稳定, 实测注册后会断连;
+    // 系统 node 进程完全稳定)。优先取 npm 指定的 node 路径, 否则 PATH 里的 node。
+    const nodeExec = process.env.npm_node_execpath || process.env.NODE_EXE || (process.platform === 'win32' ? 'node.exe' : 'node')
     const spawnWorker = (workerFile, extraEnv) => {
-      const child = spawn(process.execPath, [path.join(__dirname, workerFile)], {
+      // 清掉代理相关环境变量 (electron 主进程可能继承了系统代理, 会让 worker 的 socket 被代理拦截而断连)
+      const cleanEnv = { ...process.env }
+      for (const k of Object.keys(cleanEnv)) {
+        if (/^(http|https|all|no)_proxy$/i.test(k)) delete cleanEnv[k]
+      }
+      const child = spawn(nodeExec, [path.join(__dirname, workerFile)], {
         env: {
+          ...cleanEnv,
           ...commonEnv,
           ...extraEnv,
-          // electron.exe 以纯 node 模式运行 worker (否则 worker 会按 electron 方式启动而异常)
-          ELECTRON_RUN_AS_NODE: '1',
+          DSH_PARENT_PID: String(process.pid),
         },
         stdio: ['ignore', 'pipe', 'pipe'],
       })

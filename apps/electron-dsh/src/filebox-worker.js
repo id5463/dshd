@@ -284,5 +284,13 @@ refreshSessions().catch(e => log('初始会话同步失败: ' + e.message));
 sock.on('close', () => { log('断开, 5s 后重连'); setTimeout(() => { authed = false; authBuf = Buffer.alloc(0); connect(); }, 5000); });
 sock.on('error', (e) => log('错误: ' + e.message));
 
+// 父进程 (Red) 退出时自动退出, 防止孤儿 worker 残留 (孤儿会互相踢 peerId 导致断开循环)
+const PARENT_PID = parseInt(process.env.DSH_PARENT_PID || '0', 10)
+if (PARENT_PID > 0) {
+  const parentWatch = setInterval(() => {
+    try { process.kill(PARENT_PID, 0) } catch (e) { clearInterval(parentWatch); process.exit(0) }
+  }, 2000)
+}
+
 connect();
 setInterval(() => {}, 1000);

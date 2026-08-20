@@ -28,7 +28,7 @@
             android:textColor="#a0a0b0"
             android:layout_marginBottom="24dp" />
 
-        <!-- ===== White 远程连接（透明 TCP 隧道，DSH 视为本地） ===== -->
+        <!-- ===== White 远程连接（唯一入口：扫码或输入连接码） ===== -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -49,7 +49,7 @@
                 android:id="@+id/white_host_input"
                 android:layout_width="match_parent"
                 android:layout_height="48dp"
-                android:hint="White 服务器地址（如 http://111.229.224.168:3080）"
+                android:hint="White 服务器地址（如 http://111.229.224.168:3209）"
                 android:inputType="textUri"
                 android:textSize="16sp"
                 android:textColor="#e0e0e0"
@@ -57,7 +57,7 @@
                 android:background="#0f3460"
                 android:padding="8dp"
                 android:gravity="center"
-                android:text="http://111.229.224.168:3080" />
+                android:text="http://111.229.224.168:3209" />
 
             <EditText
                 android:id="@+id/white_code_input"
@@ -79,55 +79,13 @@
                 android:layout_width="match_parent"
                 android:layout_height="48dp"
                 android:layout_marginTop="8dp"
-                android:text="White 连接"
+                android:text="White 连接（扫码或输入连接码）"
                 android:textSize="16sp"
                 android:textColor="#FFFFFF"
                 android:background="#28a745" />
         </LinearLayout>
 
-        <!-- ===== White 远程连接（新架构，推荐） ===== -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:background="#1b3a2a"
-            android:padding="16dp"
-            android:layout_marginBottom="12dp">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="White 远程连接（扫码或输入连接码）"
-                android:textSize="14sp"
-                android:textColor="#4ade80"
-                android:layout_marginBottom="8dp" />
-
-            <EditText
-                android:id="@+id/white_host_input"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:hint="White 服务器地址（如 http://111.229.224.168:3080）"
-                android:inputType="textUri"
-                android:textSize="16sp"
-                android:textColor="#e0e0e0"
-                android:textColorHint="#555"
-                android:background="#0f3460"
-                android:padding="8dp"
-                android:gravity="center"
-                android:text="http://111.229.224.168:3080" />
-
-            <Button
-                android:id="@+id/white_connect_button"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:layout_marginTop="8dp"
-                android:text="White 连接"
-                android:textSize="16sp"
-                android:textColor="#FFFFFF"
-                android:background="#28a745" />
-        </LinearLayout>
-
-        <!-- ===== 远程连接（连接码） ===== -->
+        <!-- ===== 局域网连接（IP） ===== -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -138,49 +96,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="📡 远程连接（连接码）"
-                android:textSize="14sp"
-                android:textColor="#1a73e8"
-                android:layout_marginBottom="8dp" />
-
-            <EditText
-                android:id="@+id/code_input"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:hint="输入连接码（如 5V3A）"
-                android:inputType="text"
-                android:textSize="16sp"
-                android:textColor="#e0e0e0"
-                android:textColorHint="#555"
-                android:background="#0f3460"
-                android:padding="8dp"
-                android:gravity="center"
-                android:letterSpacing="0.1" />
-
-            <Button
-                android:id="@+id/remote_connect_button"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:layout_marginTop="8dp"
-                android:text="远程连接"
-                android:textSize="16sp"
-                android:textColor="#FFFFFF"
-                android:background="#1a73e8" />
-        </LinearLayout>
-
-        <!-- ===== 局域网连接（IP） ===== -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:background="#16213e"
-            android:padding="16dp"
-            android:layout_marginTop="12dp">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="🏠 局域网连接（IP）"
+                android:text="局域网连接（同一 WiFi 直连，不经过 White）"
                 android:textSize="14sp"
                 android:textColor="#00BFA5"
                 android:layout_marginBottom="8dp" />
@@ -224,13 +140,13 @@
                 android:background="#00BFA5" />
         </LinearLayout>
 
-        <!-- ===== 扫码 ===== -->
+        <!-- ===== 扫码 + 自动发现 ===== -->
         <Button
             android:id="@+id/scan_qr_button"
             android:layout_width="match_parent"
             android:layout_height="48dp"
             android:layout_marginTop="12dp"
-            android:text="📷 扫描二维码"
+            android:text="扫描二维码（扫电脑连接窗口的码）"
             android:textSize="16sp"
             android:textColor="#FFFFFF"
             android:background="#0f3460" />
@@ -240,20 +156,10 @@
             android:layout_width="match_parent"
             android:layout_height="48dp"
             android:layout_marginTop="8dp"
-            android:text="🔍 自动发现（局域网）"
+            android:text="自动发现（局域网）"
             android:textSize="16sp"
             android:textColor="#FFFFFF"
             android:background="#3a3f5c" />
-
-        <Button
-            android:id="@+id/speed_test_button"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginTop="8dp"
-            android:text="⚡ 测速自动选择（多服务器）"
-            android:textSize="16sp"
-            android:textColor="#FFFFFF"
-            android:background="#7B1FA2" />
 
         <TextView
             android:id="@+id/status_text"

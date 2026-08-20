@@ -16,8 +16,8 @@ public class ConnectActivity extends Activity {
     private static final int REQ_CAMERA = 100;
     private static final int REQ_SCAN = 1;
 
-    private EditText codeInput, hostInput, portInput, whiteHostInput, whiteCodeInput;
-    private Button remoteBtn, lanBtn, scanBtn, discoverBtn, speedBtn, whiteBtn;
+    private EditText hostInput, portInput, whiteHostInput, whiteCodeInput;
+    private Button lanBtn, scanBtn, discoverBtn, whiteBtn;
     private TextView statusText;
     private SharedPreferences prefs;
     private P2PBridgeManager bridgeManager;
@@ -31,31 +31,25 @@ public class ConnectActivity extends Activity {
 
         prefs = getSharedPreferences("dsh_mobile_prefs", MODE_PRIVATE);
 
-        codeInput = findViewById(R.id.code_input);
         hostInput = findViewById(R.id.lan_host_input);
         portInput = findViewById(R.id.lan_port_input);
         whiteHostInput = findViewById(R.id.white_host_input);
         whiteCodeInput = findViewById(R.id.white_code_input);
-        remoteBtn = findViewById(R.id.remote_connect_button);
         lanBtn = findViewById(R.id.lan_connect_button);
         whiteBtn = findViewById(R.id.white_connect_button);
         scanBtn = findViewById(R.id.scan_qr_button);
         discoverBtn = findViewById(R.id.auto_discover_button);
-        speedBtn = findViewById(R.id.speed_test_button);
         statusText = findViewById(R.id.status_text);
 
-        codeInput.setText(prefs.getString("last_code", ""));
         hostInput.setText(prefs.getString("host", "192.168.0.112"));
         portInput.setText(String.valueOf(prefs.getInt("port", 3080)));
         whiteHostInput.setText(prefs.getString("white_host", "http://111.229.224.168:3209"));
         whiteCodeInput.setText(prefs.getString("white_code", ""));
 
-        remoteBtn.setOnClickListener(v -> connectRemote());
         lanBtn.setOnClickListener(v -> connectLan());
         whiteBtn.setOnClickListener(v -> connectWhite());
         scanBtn.setOnClickListener(v -> openScanner());
         discoverBtn.setOnClickListener(v -> startAutoDiscovery());
-        speedBtn.setOnClickListener(v -> speedTestConnect());
     }
 
     /** 已保存的访问令牌 → URL 查询串（桌面端鉴权门用）；无则返回空串 */
@@ -69,50 +63,6 @@ public class ConnectActivity extends Activity {
         if (token != null && !token.isEmpty()) {
             prefs.edit().putString("last_token", token).apply();
         }
-    }
-
-    // ===== 测速自动选择（多服务器，参考 dsh-Remote, MIT） =====
-
-    private void speedTestConnect() {
-        statusText.setText("正在测速…");
-        speedBtn.setEnabled(false);
-        new Thread(() -> {
-            final String[] bestHost = { null };
-            final int[] bestPort = { 0 };
-            final long[] bestMs = { Long.MAX_VALUE };
-            final String[] bestToken = { "" };
-            try {
-                org.json.JSONArray arr = new org.json.JSONArray(prefs.getString("servers", "[]"));
-                for (int i = 0; i < arr.length(); i++) {
-                    org.json.JSONObject s = arr.getJSONObject(i);
-                    String host = s.optString("host", "");
-                    int port = s.optInt("port", 3080);
-                    if (host.isEmpty()) continue;
-                    long t0 = System.currentTimeMillis();
-                    boolean ok = pingHost(host, port);
-                    long ms = System.currentTimeMillis() - t0;
-                    android.util.Log.d("SpeedTest", host + ":" + port + " = " + (ok ? ms + "ms" : "不可达"));
-                    if (ok && ms < bestMs[0]) {
-                        bestMs[0] = ms; bestHost[0] = host; bestPort[0] = port;
-                        bestToken[0] = s.optString("token", "");
-                    }
-                }
-            } catch (Exception e) {
-                android.util.Log.e("SpeedTest", "测速失败: " + e.getMessage());
-            }
-            runOnUiThread(() -> {
-                speedBtn.setEnabled(true);
-                if (bestHost[0] == null) {
-                    statusText.setText("测速完成：没有可用服务器（先在设置里添加）");
-                } else {
-                    statusText.setText("测速完成，选择最快: " + bestHost[0] + ":" + bestPort[0] + "（" + bestMs[0] + "ms）");
-                    hostInput.setText(bestHost[0]);
-                    portInput.setText(String.valueOf(bestPort[0]));
-                    saveToken(bestToken[0]);
-                    connectLan();
-                }
-            });
-        }).start();
     }
 
     private boolean pingHost(String host, int port) {
@@ -162,69 +112,6 @@ public class ConnectActivity extends Activity {
                 statusText.setText("未发现桌面端，请手动输入 IP");
             }
         }, 10000);
-    }
-
-    // ===== 远程连接（连接码） =====
-
-    private void connectRemote() {
-        String input = codeInput.getText().toString().trim();
-        if (input.isEmpty()) { codeInput.setError("请输入连接码"); return; }
-        String peerId = normalizePeerId(input);
-        prefs.edit().putString("last_code", input).apply();
-
-        remoteBtn.setEnabled(false);
-        statusText.setText("连接远程 " + peerId + " …");
-
-        bridgeManager = new P2PBridgeManager(this);
-        bridgeManager.connect(peerId, new P2PBridgeManager.Listener() {
-            @Override
-            public void onDirectConnect(String publicIp, int port, String token) {
-                // 桌面端 UPnP 已开公网端口 → 直接连，免 WebRTC
-                saveToken(token);
-                runOnUiThread(() -> {
-                    statusText.setText("UPnP 直连: " + publicIp + ":" + port + " …");
-                    connectDirect(publicIp, port);
-                });
-            }
-
-            @Override
-            public void onConnected() {
-                runOnUiThread(() -> {
-                    statusText.setText("P2P 已连接，启动代理…");
-                    LocalProxyServer.startRemote(bridgeManager, new LocalProxyServer.ProxyListener() {
-                        @Override
-                        public void onStarted(int localPort) {
-                            runOnUiThread(() -> openMain("http://127.0.0.1:" + localPort));
-                        }
-
-                        @Override
-                        public void onError(String message) {
-                            runOnUiThread(() -> { statusText.setText("代理失败: " + message); remoteBtn.setEnabled(true); });
-                        }
-                    });
-                });
-            }
-
-            @Override
-            public void onError(String message) {
-                runOnUiThread(() -> { statusText.setText("远程连接失败: " + message); remoteBtn.setEnabled(true); });
-            }
-        });
-    }
-
-    /** UPnP 直连：走手机代理 → 公网 IP（和局域网一样的流程，带令牌过鉴权门） */
-    private void connectDirect(String publicIp, int port) {
-        LocalProxyServer.startLan(publicIp, port, new LocalProxyServer.ProxyListener() {
-            @Override
-            public void onStarted(int localPort) {
-                runOnUiThread(() -> openMain("http://127.0.0.1:" + localPort + tokenQuery()));
-            }
-
-            @Override
-            public void onError(String message) {
-                runOnUiThread(() -> { statusText.setText("直连失败: " + message); remoteBtn.setEnabled(true); });
-            }
-        });
     }
 
     // ===== 局域网连接（IP） =====
@@ -411,15 +298,15 @@ public class ConnectActivity extends Activity {
                             }
                         }
                         if (!peerId.isEmpty()) {
-                            codeInput.setText(peerId.replace("dsh-", ""));
+                            whiteCodeInput.setText(peerId.replace("dsh-", ""));
                             statusText.setText("扫码成功，填入连接码: " + peerId.replace("dsh-", ""));
                         }
                     } catch (Exception ignored) {
-                        codeInput.setText(result.replace("dsh-", ""));
+                        whiteCodeInput.setText(result.replace("dsh-", ""));
                         statusText.setText("扫码成功: " + result.replace("dsh-", ""));
                     }
                 } else {
-                    codeInput.setText(result.replace("dsh-", ""));
+                    whiteCodeInput.setText(result.replace("dsh-", ""));
                     statusText.setText("扫码成功: " + result.replace("dsh-", ""));
                 }
             }
