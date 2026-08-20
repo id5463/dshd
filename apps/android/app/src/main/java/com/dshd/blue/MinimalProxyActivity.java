@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.webkit.WebSettings;
@@ -73,14 +74,22 @@ public class MinimalProxyActivity extends Activity {
         s.setDisplayZoomControls(false);
         root.addView(webView, new LinearLayout.LayoutParams(-1, 0, 1f));
 
-        // 底部工具条: 一个按钮打开弹出菜单
+        // 底部工具条: 上传文件 / 接收栏 两个独立按钮 + "更多"折叠菜单
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER);
         bar.setPadding(8, 6, 8, 6);
-        Button menuBtn = new Button(this);
-        menuBtn.setText("☰ 菜单");
-        menuBtn.setOnClickListener(v -> showMenu());
-        bar.addView(menuBtn, new LinearLayout.LayoutParams(-2, -2));
+        Button uploadBtn = new Button(this);
+        uploadBtn.setText("⇧ 上传文件");
+        uploadBtn.setOnClickListener(v -> pickFile());
+        bar.addView(uploadBtn, new LinearLayout.LayoutParams(0, -2, 1f));
+        Button receiveBtn = new Button(this);
+        receiveBtn.setText("⇩ 接收栏");
+        receiveBtn.setOnClickListener(v -> showReceiveBar());
+        bar.addView(receiveBtn, new LinearLayout.LayoutParams(0, -2, 1f));
+        Button moreBtn = new Button(this);
+        moreBtn.setText("⋯");
+        moreBtn.setOnClickListener(v -> showMenu());
+        bar.addView(moreBtn, new LinearLayout.LayoutParams(-2, -2));
         root.addView(bar, new LinearLayout.LayoutParams(-1, -2));
 
         setContentView(root);
@@ -142,10 +151,16 @@ public class MinimalProxyActivity extends Activity {
                         appendReceive("当前会话工作区: " + cwd);
                         runOnUiThread(() -> statusText.setText("第二信道: " + cwd));
                     } else if (msg.has("items")) {
-                        appendReceive("文件盒列表: " + msg.optString("items"));
-                    } else if (msg.has("name")) {
+                        // 文件盒列表 → 弹窗展示, 点文件名可下载
+                        String itemsStr = msg.optString("items");
+                        appendReceive("文件盒列表: " + itemsStr);
+                        runOnUiThread(() -> showFileboxList(itemsStr));
+                    } else if (msg.has("name") && msg.has("size") && !msg.has("data")) {
                         appendReceive("上传成功: " + msg.optString("name") + " (" + msg.optLong("size") + "B)");
                         runOnUiThread(() -> Toast.makeText(MinimalProxyActivity.this, "上传成功: " + msg.optString("name"), Toast.LENGTH_SHORT).show());
+                    } else if (msg.has("data")) {
+                        // get 响应: 下载的文件内容 → 保存到手机
+                        saveReceivedFile(msg);
                     }
                 } else {
                     appendReceive("第二信道错误: " + msg.optString("err", "?"));
@@ -162,25 +177,87 @@ public class MinimalProxyActivity extends Activity {
         }
     }
 
-    // ===== 弹出菜单: 上传 / 接收栏 / 状态 =====
+    // ===== "更多"折叠菜单: 次要操作 =====
     private void showMenu() {
         String[] items = {
-                "上传文件到当前会话",
-                "接收栏 (agent 下发的文件)",
-                "当前会话 ID",
-                "第二信道状态",
+                "识别当前会话",
+                "文件盒列表",
+                "信道状态",
         };
         new AlertDialog.Builder(this)
-                .setTitle("dshd 菜单")
+                .setTitle("更多")
                 .setItems(items, (d, which) -> {
                     switch (which) {
-                        case 0: pickFile(); break;
-                        case 1: showReceiveBar(); break;
-                        case 2: showCurrentSession(); break;
-                        case 3: showChannelStatus(); break;
+                        case 0: showCurrentSession(); break;
+                        case 1: listFilebox(); break;
+                        case 2: showChannelStatus(); break;
                     }
                 })
                 .show();
+    }
+
+    /** 列出当前会话 .filebox/ 的文件 */
+    private void listFilebox() {
+        if (currentSessionId == null) {
+            // 先识别再列出
+            showCurrentSession();
+            new android.os.Handler(Looper.getMainLooper()).postDelayed(() -> {
+                if (currentSessionId != null) secondChannel.list(currentSessionId);
+                else Toast.makeText(this, "尚未识别当前会话", Toast.LENGTH_SHORT).show();
+            }, 3000);
+            return;
+        }
+        secondChannel.list(currentSessionId);
+    }
+
+    /** 文件盒列表弹窗: 显示文件名, 点击可下载到手机 */
+    private void showFileboxList(String itemsStr) {
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray(itemsStr);
+            if (arr.length() == 0) {
+                Toast.makeText(this, "文件盒为空", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String[] names = new String[arr.length()];
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONObject it = arr.getJSONObject(i);
+                names[i] = it.optString("name") + "  (" + (it.optLong("size") / 1024) + "KB)";
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle("文件盒 (点击下载到手机)")
+                    .setItems(names, (d, which) -> {
+                        try {
+                            org.json.JSONObject it = arr.getJSONObject(which);
+                            String name = it.optString("name");
+                            appendReceive("下载中: " + name);
+                            secondChannel.get(currentSessionId, name);
+                        } catch (Exception e) {
+                            Toast.makeText(this, "下载失败: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                        }
+                    })
+                    .setPositiveButton("关闭", null)
+                    .show();
+        } catch (Exception e) {
+            Toast.makeText(this, "解析文件盒列表失败: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** 保存 agent 下发的文件到手机下载目录 */
+    private void saveReceivedFile(org.json.JSONObject msg) {
+        try {
+            String name = msg.optString("name", "file_" + System.currentTimeMillis());
+            byte[] data = android.util.Base64.decode(msg.optString("data", ""), android.util.Base64.DEFAULT);
+            File dir = getExternalFilesDir(null);
+            if (dir == null) dir = getFilesDir();
+            File out = new File(dir, name);
+            FileOutputStream fos = new FileOutputStream(out);
+            fos.write(data);
+            fos.close();
+            appendReceive("已保存到手机: " + out.getAbsolutePath() + " (" + data.length + "B)");
+            runOnUiThread(() -> Toast.makeText(this, "已下载: " + name + " → " + out.getAbsolutePath(), Toast.LENGTH_LONG).show());
+        } catch (Exception e) {
+            runOnUiThread(() -> Toast.makeText(this, "保存失败: " + e.getMessage(), Toast.LENGTH_LONG).show());
+        }
     }
 
     /** 选择手机文件并上传到当前会话 .filebox/ */
