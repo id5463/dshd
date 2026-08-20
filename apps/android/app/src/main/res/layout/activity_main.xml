@@ -2,17 +2,16 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:background="#FFFFFF">
+    android:orientation="vertical">
 
-    <!-- 顶部栏：连接状态 + 菜单 + 会话 -->
+    <!-- Toolbar -->
     <RelativeLayout
         android:id="@+id/toolbar"
         android:layout_width="match_parent"
         android:layout_height="48dp"
-        android:background="#0D47A1"
-        android:paddingLeft="4dp"
-        android:paddingRight="4dp">
+        android:background="#1A73E8"
+        android:paddingLeft="8dp"
+        android:paddingRight="8dp">
 
         <ImageButton
             android:id="@+id/menu_button"
@@ -20,7 +19,7 @@
             android:layout_height="48dp"
             android:layout_centerVertical="true"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="菜单"
+            android:contentDescription="Menu"
             android:padding="12dp"
             android:src="@drawable/ic_menu" />
 
@@ -28,92 +27,35 @@
             android:id="@+id/title_text"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_centerInParent="true"
+            android:layout_centerVertical="true"
+            android:layout_toRightOf="@id/menu_button"
             android:text="DSH Mobile"
             android:textColor="#FFFFFF"
-            android:textSize="18sp"
-            android:maxLines="1" />
-
-        <ImageButton
-            android:id="@+id/sessions_button"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:layout_alignParentRight="true"
-            android:layout_centerVertical="true"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="会话列表"
-            android:padding="12dp"
-            android:src="@drawable/ic_menu" />
+            android:textSize="18sp" />
     </RelativeLayout>
 
-    <!-- 会话列表（侧边栏，默认隐藏） -->
+    <!-- Connection Status Bar -->
     <LinearLayout
-        android:id="@+id/sessions_panel"
+        android:id="@+id/connection_bar"
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:orientation="vertical"
-        android:background="#F5F5F5"
+        android:layout_height="28dp"
+        android:gravity="center"
+        android:background="#00BFA5"
         android:visibility="gone">
 
         <TextView
-            android:layout_width="match_parent"
+            android:id="@+id/connection_status_text"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="会话列表"
-            android:textSize="14sp"
-            android:textColor="#0D47A1"
-            android:textStyle="bold"
-            android:padding="10dp" />
-
-        <ListView
-            android:id="@+id/sessions_list"
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
-            android:divider="#E0E0E0"
-            android:dividerHeight="1dp" />
+            android:textColor="#FFFFFF"
+            android:textSize="12sp" />
     </LinearLayout>
 
-    <!-- 消息列表（原生渲染） -->
-    <ListView
-        android:id="@+id/message_list"
+    <!-- WebView -->
+    <WebView
+        android:id="@+id/webview"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1"
-        android:divider="@null"
-        android:transcriptMode="normal" />
-
-    <!-- 输入区 -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:background="#F5F5F5"
-        android:padding="6dp"
-        android:gravity="center_vertical">
-
-        <EditText
-            android:id="@+id/input_text"
-            android:layout_width="0dp"
-            android:layout_height="48dp"
-            android:layout_weight="1"
-            android:hint="输入消息…"
-            android:textSize="16sp"
-            android:textColor="#212121"
-            android:textColorHint="#999999"
-            android:background="#FFFFFF"
-            android:padding="10dp"
-            android:inputType="textMultiLine"
-            android:maxLines="4" />
-
-        <Button
-            android:id="@+id/send_button"
-            android:layout_width="wrap_content"
-            android:layout_height="48dp"
-            android:layout_marginLeft="6dp"
-            android:text="发送"
-            android:textSize="16sp"
-            android:textColor="#FFFFFF"
-            android:background="#0D47A1" />
-    </LinearLayout>
+        android:layout_weight="1" />
 
 </LinearLayout>

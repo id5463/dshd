@@ -2,301 +2,196 @@ package com.dshd.blue;
 
 import android.app.Activity;
 import android.content.Intent;
-import android.net.ConnectivityManager;
+import android.graphics.Bitmap;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.View;
-import android.view.inputmethod.EditorInfo;
-import android.widget.AdapterView;
-import android.widget.Button;
-import android.widget.EditText;
+import android.webkit.CookieManager;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
-import android.widget.ListView;
-import android.widget.SimpleAdapter;
+import android.widget.PopupMenu;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
-
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-
-/**
- * Blue v2 — 原生聊天界面（不再加载 WebView）
- * 直连 DSH JSON-RPC API（经 White 隧道），轮询 session.history 获取实时更新。
- * 架构：本地渲染（ListView）+ API 客户端（ApiClient）+ 轮询引擎 + 侧边栏。
- */
 public class MainActivity extends Activity {
 
-    private ListView messageList;
-    private ChatAdapter chatAdapter;
-    private EditText inputText;
-    private LinearLayout sessionsPanel;
-    private ListView sessionsList;
-    private TextView titleText;
+    private WebView webView;
+    private LinearLayout connectionBar;
+    private TextView connectionStatusText;
     private String currentUrl;
+    private int reconnectAttempts = 0;
 
-    // 连接参数（从 ConnectActivity 传入）
-    private ApiClient api;
-    private String sessionId = null;
-    private String sessionTitle = "DSH Mobile";
+    /**
+     * 移动端注入: crypto.randomUUID polyfill（纯 HTTP 局域网来源没有 secure context，参考 dsh-web-lan-access, MIT）
+     * + 触屏移动 CSS（参考 dsh-web-mobile / dsh-mobile-css 思路, MIT）。
+     */
+    private static final String MOBILE_CSS =
+            "html,body{max-width:100vw;overflow-x:hidden}" +
+            "input,textarea,button,select,label,summary{min-height:44px;font-size:16px}" +
+            "main{width:100%!important;max-width:100vw!important}";
 
-    // 轮询引擎
-    private final android.os.Handler pollHandler = new android.os.Handler(android.os.Looper.getMainLooper());
-    private final Runnable pollTask = new Runnable() {
-        @Override
-        public void run() {
-            if (api != null && sessionId != null) {
-                fetchHistory(false);
-            }
-            pollHandler.postDelayed(this, 3000);
-        }
-    };
-    private long lastSeq = 0;
-
-    // 保活 + 网络监听（保留）
-    private ConnectivityManager.NetworkCallback networkCallback;
-    private boolean lastConnected = false;
-    private final android.os.Handler heartbeatHandler = new android.os.Handler(android.os.Looper.getMainLooper());
-    private final Runnable heartbeatTask = new Runnable() {
-        @Override
-        public void run() {
-            // 心跳：无操作，仅保证进程活跃
-            heartbeatHandler.postDelayed(this, 20000);
-        }
-    };
+    private static final String MOBILE_INJECT =
+            "(function(){"
+            + "if(!window.crypto){window.crypto={};}"
+            + "if(!window.crypto.randomUUID){window.crypto.randomUUID=function(){"
+            + "function rnd(n){var b=new Uint8Array(n);if(window.crypto.getRandomValues){window.crypto.getRandomValues(b);}"
+            + "else{for(var i=0;i<n;i++){b[i]=Math.floor(Math.random()*256);}}return b;}"
+            + "var b=rnd(16);b[6]=(b[6]&0x0f)|0x40;b[8]=(b[8]&0x3f)|0x80;"
+            + "function h(x){return(x<16?'0':'')+x.toString(16);}"
+            + "return h(b[0])+h(b[1])+h(b[2])+h(b[3])+'-'+h(b[4])+h(b[5])+'-'+h(b[6])+h(b[7])+'-'+h(b[8])+h(b[9])+'-'+h(b[10])+h(b[11])+h(b[12])+h(b[13])+h(b[14])+h(b[15]);"
+            + "};}"
+            + "var s=document.createElement('style');s.textContent='" + MOBILE_CSS + "';"
+            + "document.head.appendChild(s);"
+            + "})();";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
-        messageList = findViewById(R.id.message_list);
-        inputText = findViewById(R.id.input_text);
-        sessionsPanel = findViewById(R.id.sessions_panel);
-        sessionsList = findViewById(R.id.sessions_list);
-        titleText = findViewById(R.id.title_text);
-        Button sendButton = findViewById(R.id.send_button);
+        webView = findViewById(R.id.webview);
+        connectionBar = findViewById(R.id.connection_bar);
+        connectionStatusText = findViewById(R.id.connection_status_text);
         ImageButton menuButton = findViewById(R.id.menu_button);
-        ImageButton sessionsButton = findViewById(R.id.sessions_button);
 
-        // 连接参数
         Intent intent = getIntent();
         String url = intent.getStringExtra("url");
         String proxyUrl = intent.getStringExtra("proxy_url");
-        String peerId = intent.getStringExtra("peer_id");
-        String token = intent.getStringExtra("token");
-        if (url != null) currentUrl = url;
-        else if (proxyUrl != null) currentUrl = proxyUrl;
-        else currentUrl = "http://127.0.0.1:3080";
 
-        // 从 URL 解析 peer/token（兼容扫码/自动重连传入）
-        if (peerId == null && currentUrl != null) {
-            try {
-                java.net.URL u = new java.net.URL(currentUrl);
-                String q = u.getQuery();
-                if (q != null) {
-                    for (String pair : q.split("&")) {
-                        String[] kv = pair.split("=", 2);
-                        if (kv.length == 2) {
-                            if (kv[0].equals("peer") && peerId == null) peerId = kv[1];
-                            if (kv[0].equals("token") && token == null) token = kv[1];
-                        }
-                    }
-                }
-                // 去掉 query 得到 baseUrl
-                currentUrl = currentUrl.split("\\?")[0];
-            } catch (Exception e) {}
+        if (proxyUrl != null) {
+            currentUrl = proxyUrl;
+        } else if (url != null) {
+            currentUrl = url;
+        } else {
+            currentUrl = "http://127.0.0.1:3080";
         }
-        if (peerId == null) peerId = "dsh-xp645bz8";
-        if (token == null) token = "";
 
-        api = new ApiClient(currentUrl, peerId, token);
-
-        // 消息列表
-        chatAdapter = new ChatAdapter(this);
-        messageList.setAdapter(chatAdapter);
-
-        // 发送消息
-        sendButton.setOnClickListener(v -> sendMessage());
-        inputText.setOnEditorActionListener((v, actionId, event) -> {
-            if (actionId == EditorInfo.IME_ACTION_SEND || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER && event.isShiftPressed() == false)) {
-                sendMessage();
-                return true;
-            }
-            return false;
-        });
-
-        // 侧边栏开关
-        sessionsButton.setOnClickListener(v -> {
-            sessionsPanel.setVisibility(sessionsPanel.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
-            if (sessionsPanel.getVisibility() == View.VISIBLE) loadSessions();
-        });
         menuButton.setOnClickListener(v -> showMenu(v));
+        setupWebView();
 
-        // 保活 + 心跳
-        startForegroundKeepAlive();
-        startHeartbeat();
-
-        // 加载会话列表 + 第一个会话
-        loadSessions();
+        showConnectionStatus("Connecting to " + currentUrl, "#00BFA5");
+        connectionBar.setVisibility(View.VISIBLE);
+        webView.loadUrl(currentUrl);
     }
 
-    // ===== 侧边栏：会话列表 =====
+    private void setupWebView() {
+        WebSettings settings = webView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setLoadWithOverviewMode(true);
+        settings.setUseWideViewPort(true);
+        settings.setBuiltInZoomControls(true);
+        settings.setDisplayZoomControls(false);
+        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
 
-    private void loadSessions() {
-        android.util.Log.d("DSHMobile", "loadSessions: 请求会话列表");
-        api.listSessions(new ApiClient.Callback() {
-            @Override
-            public void onResult(JSONObject result) {
-                try {
-                    JSONObject value = result.optJSONObject("value");
-                    JSONArray items = value != null ? value.optJSONArray("items") : null;
-                    android.util.Log.d("DSHMobile", "loadSessions: 会话数=" + (items != null ? items.length() : 0));
-                    final List<Map<String, String>> rows = new ArrayList<>();
-                    final List<String> ids = new ArrayList<>();
-                    if (items != null) {
-                        for (int i = 0; i < items.length(); i++) {
-                            JSONObject s = items.getJSONObject(i);
-                            String id = s.optString("sessionId", "");
-                            String title = s.optString("title", "");
-                            if (title.isEmpty()) title = s.optString("cwd", "会话");
-                            boolean running = s.optBoolean("running", false);
-                            String label = (running ? "▶ " : "") + title;
-                            if (label.length() > 30) label = label.substring(0, 30) + "…";
-                            Map<String, String> row = new HashMap<>();
-                            row.put("title", label);
-                            rows.add(row);
-                            ids.add(id);
-                        }
-                    }
-                    runOnUiThread(() -> {
-                        SimpleAdapter adapter = new SimpleAdapter(MainActivity.this, rows,
-                                android.R.layout.simple_list_item_1,
-                                new String[]{"title"}, new int[]{android.R.id.text1});
-                        sessionsList.setAdapter(adapter);
-                        sessionsList.setOnItemClickListener((parent, view, pos, id2) -> {
-                            if (pos < ids.size()) {
-                                sessionId = ids.get(pos);
-                                lastSeq = 0;
-                                chatAdapter.setMessages(new ArrayList<>());
-                                fetchHistory(true);
-                                titleText.setText("会话 " + (pos + 1));
-                                sessionsPanel.setVisibility(View.GONE);
-                            }
-                        });
-                        // 自动打开第一个会话
-                        if (sessionId == null && !ids.isEmpty()) {
-                            sessionId = ids.get(0);
-                            lastSeq = 0;
-                            fetchHistory(true);
-                        }
-                    });
-                } catch (Exception e) {
-                    showError("解析会话失败: " + e.getMessage());
-                }
-            }
-
-            @Override
-            public void onError(String message) {
-                showError("加载会话失败: " + message);
-            }
-        });
-    }
-
-    // ===== 对话内容 + 轮询 =====
-
-    private void fetchHistory(final boolean initial) {
-        if (sessionId == null) { android.util.Log.d("DSHMobile", "fetchHistory: sessionId 为空"); return; }
-        android.util.Log.d("DSHMobile", "fetchHistory: " + (initial ? "初始" : "轮询") + " session=" + sessionId);
-        api.sessionHistory(sessionId, initial ? 50 : 20, new ApiClient.Callback() {
-            @Override
-            public void onResult(JSONObject result) {
-                try {
-                    JSONObject value = result.optJSONObject("value");
-                    JSONArray messages = value != null ? value.optJSONArray("messages") : null;
-                    android.util.Log.d("DSHMobile", "fetchHistory: 消息数=" + (messages != null ? messages.length() : -1));
-                    List<ChatMessage> parsed = ChatMessage.fromJson(messages);
-                    if (initial) {
-                        chatAdapter.setMessages(parsed);
-                        if (!parsed.isEmpty()) lastSeq = parsed.get(parsed.size() - 1).seq;
-                    } else {
-                        // 增量：只追加 seq 大于 lastSeq 的新消息
-                        List<ChatMessage> fresh = new ArrayList<>();
-                        for (ChatMessage m : parsed) {
-                            if (m.seq > lastSeq) fresh.add(m);
-                        }
-                        if (!fresh.isEmpty()) {
-                            chatAdapter.appendMessages(fresh);
-                            lastSeq = fresh.get(fresh.size() - 1).seq;
-                            scrollToBottom();
-                        }
-                    }
-                } catch (Exception e) {
-                    android.util.Log.e("DSHMobile", "fetchHistory 解析异常: " + e.getMessage());
-                }
-            }
-
-            @Override
-            public void onError(String message) {
-                android.util.Log.e("DSHMobile", "fetchHistory 错误: " + message);
-            }
-        });
-    }
-
-    private void scrollToBottom() {
-        messageList.post(() -> messageList.setSelection(chatAdapter.getCount() - 1));
-    }
-
-    private void sendMessage() {
-        String text = inputText.getText().toString().trim();
-        if (text.isEmpty() || sessionId == null) {
-            if (sessionId == null) Toast.makeText(this, "无会话", Toast.LENGTH_SHORT).show();
-            return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            settings.setForceDark(WebSettings.FORCE_DARK_AUTO);
         }
-        inputText.setText("");
-        // 立即本地显示用户消息
-        List<ChatMessage> mine = new ArrayList<>();
-        mine.add(new ChatMessage("user", text, null, Long.MAX_VALUE - System.currentTimeMillis()));
-        chatAdapter.appendMessages(mine);
-        scrollToBottom();
 
-        api.sendMessage(sessionId, text, new ApiClient.Callback() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
+        }
+
+        webView.setWebViewClient(new WebViewClient() {
             @Override
-            public void onResult(JSONObject result) {
-                // accepted — 回复靠轮询
+            public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                showConnectionStatus("Loading…", "#00BFA5");
             }
+
             @Override
-            public void onError(String message) {
-                showError("发送失败: " + message);
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                reconnectAttempts = 0;
+                // 注入 polyfill + 移动端 CSS（randomUUID 对纯 HTTP 来源必需）
+                view.evaluateJavascript("javascript:" + MOBILE_INJECT, null);
+                showConnectionStatus("Connected", "#00BFA5");
+                hideConnectionBarAfterDelay(2000);
+            }
+
+            @Override
+            public void onReceivedError(WebView view, int errorCode,
+                    String description, String failingUrl) {
+                super.onReceivedError(view, errorCode, description, failingUrl);
+                // 网络类错误自动重连（最多 3 次，间隔 2 秒）
+                boolean networkError = errorCode == WebViewClient.ERROR_HOST_LOOKUP
+                        || errorCode == WebViewClient.ERROR_CONNECT
+                        || errorCode == WebViewClient.ERROR_TIMEOUT
+                        || errorCode == WebViewClient.ERROR_IO
+                        || errorCode == WebViewClient.ERROR_UNKNOWN;
+                if (networkError && reconnectAttempts < 3 && currentUrl != null) {
+                    reconnectAttempts++;
+                    showConnectionStatus("连接中断，自动重连 (" + reconnectAttempts + "/3)…", "#FF9800");
+                    String retry = currentUrl;
+                    view.postDelayed(() -> view.loadUrl(retry), 2000);
+                } else {
+                    showConnectionStatus("Error: " + description, "#B3261E");
+                }
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                String url = request.getUrl().toString();
+                if (url.startsWith("http://") || url.startsWith("https://")) {
+                    if (!url.contains("127.0.0.1") && !url.contains(currentUrl)) {
+                        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                        startActivity(intent);
+                        return true;
+                    }
+                }
+                return false;
             }
         });
-    }
 
-    // ===== 菜单 =====
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onProgressChanged(WebView view, int newProgress) {
+                if (newProgress < 100) {
+                    showConnectionStatus("Loading " + newProgress + "%", "#00BFA5");
+                }
+            }
+        });
+
+        webView.addJavascriptInterface(new WebAppInterface(this), "DSHMobile");
+    }
 
     private void showMenu(View anchor) {
-        android.widget.PopupMenu popup = new android.widget.PopupMenu(this, anchor);
-        popup.getMenu().add(0, 1, 0, "新建连接");
-        popup.getMenu().add(0, 2, 0, "重新加载");
-        popup.getMenu().add(0, 3, 0, "刷新会话");
+        PopupMenu popup = new PopupMenu(this, anchor);
+        popup.getMenu().add(0, 1, 0, "Reload");
+        popup.getMenu().add(0, 2, 0, "New Connection");
+        popup.getMenu().add(0, 3, 0, "Open in Browser");
+        popup.getMenu().add(0, 4, 0, "Disconnect");
+
         popup.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
-                case 1:
+                case 1: webView.reload(); return true;
+                case 2:
                     startActivity(new Intent(this, ConnectActivity.class));
                     finish();
                     return true;
-                case 2:
-                    lastSeq = 0;
-                    chatAdapter.setMessages(new ArrayList<>());
-                    fetchHistory(true);
-                    return true;
                 case 3:
-                    loadSessions();
+                    String url = webView.getUrl();
+                    if (url != null && !url.equals("about:blank")) {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                    } else {
+                        Toast.makeText(this, "Not connected", Toast.LENGTH_SHORT).show();
+                    }
+                    return true;
+                case 4:
+                    webView.stopLoading();
+                    webView.loadUrl("about:blank");
+                    showConnectionStatus("Disconnected", "#B3261E");
+                    connectionBar.setVisibility(View.VISIBLE);
                     return true;
                 default: return false;
             }
@@ -304,38 +199,34 @@ public class MainActivity extends Activity {
         popup.show();
     }
 
-    private void showError(String msg) {
-        runOnUiThread(() -> Toast.makeText(this, msg, Toast.LENGTH_SHORT).show());
+    private void showConnectionStatus(String text, String colorHex) {
+        connectionStatusText.setText(text);
+        connectionBar.setBackgroundColor(android.graphics.Color.parseColor(colorHex));
+        connectionBar.setVisibility(View.VISIBLE);
     }
 
-    // ===== 保活 + 心跳（保留 v1 机制） =====
-
-    private void startForegroundKeepAlive() {
-        try {
-            startService(new Intent(this, KeepAliveService.class));
-        } catch (Exception e) {}
+    private void hideConnectionBarAfterDelay(long delayMs) {
+        webView.postDelayed(() -> connectionBar.setVisibility(View.GONE), delayMs);
     }
 
-    private void startHeartbeat() {
-        pollHandler.postDelayed(pollTask, 3000);
-        heartbeatHandler.postDelayed(heartbeatTask, 20000);
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_BACK && webView.canGoBack()) {
+            webView.goBack();
+            return true;
+        }
+        return super.onKeyDown(keyCode, event);
     }
 
+    @Override
+    protected void onResume() { super.onResume(); webView.onResume(); }
+    @Override
+    protected void onPause() { webView.onPause(); super.onPause(); }
     @Override
     protected void onDestroy() {
-        pollHandler.removeCallbacks(pollTask);
-        heartbeatHandler.removeCallbacks(heartbeatTask);
-        try {
-            if (networkCallback != null) {
-                ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
-                if (cm != null) cm.unregisterNetworkCallback(networkCallback);
-            }
-        } catch (Exception e) {}
+        webView.destroy();
+        // 退出时停掉本地代理
+        LocalProxyServer.stopActive();
         super.onDestroy();
     }
-
-    @Override
-    protected void onResume() { super.onResume(); }
-    @Override
-    protected void onPause() { super.onPause(); }
 }
