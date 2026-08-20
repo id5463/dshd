@@ -68,9 +68,14 @@
 
  const lang = params.get('lang') || 'zh'
 
- // 在页面内生成二维码 (携带 token, 手机扫码后直接通过鉴权门)
+ // 在页面内生成二维码 (携带 White 动态 token, 手机扫码后经公网隧道直连本机)
  const qrContainer = document.getElementById('qrImage')
- const qrData = JSON.stringify({ peerId: params.get('peerId'), url: lanUrl, token: gwToken })
+ const whiteUrl = params.get('whiteUrl') || ''
+ const whiteToken = params.get('whiteToken') || ''
+ // 优先用 White 隧道 (新架构): url 指向 White 公网入口, token 是动态访问令牌
+ const qrData = whiteUrl
+   ? JSON.stringify({ peerId: params.get('peerId'), url: whiteUrl, token: whiteToken, white: true })
+   : JSON.stringify({ peerId: params.get('peerId'), url: lanUrl, token: gwToken })
  QRCode.toDataURL(qrData, { width: 200, margin: 2, color: { dark: '#dc3545', light: '#ffffff' } }).then(function(url) {
  qrContainer.src = url
  qrContainer.style.display = 'block'

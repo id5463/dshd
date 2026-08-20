@@ -22,6 +22,11 @@ public class P2PBridgeManager {
         default void onDirectConnect(String publicIp, int port, String token) {}
     }
 
+    /** 可选: 接收非错误的状态提示（等待应答等） */
+    public interface StatusAware {
+        void onStatus(String message);
+    }
+
     public interface ResponseCallback {
         /** @param responseJson 桌面端返回的完整 http-response JSON 字符串 */
         void onResponse(String responseJson);
@@ -120,6 +125,15 @@ public class P2PBridgeManager {
         public void onError(String message) {
             Log.e(TAG, "P2P error: " + message);
             if (listener != null) listener.onError(message);
+        }
+
+        /** 状态提示（非错误，如"等待桌面端应答"），UI 显示为普通状态 */
+        @JavascriptInterface
+        public void onStatus(String message) {
+            Log.d(TAG, "P2P status: " + message);
+            if (listener != null && listener instanceof StatusAware) {
+                ((StatusAware) listener).onStatus(message);
+            }
         }
 
         @JavascriptInterface

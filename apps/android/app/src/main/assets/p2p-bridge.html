@@ -1,57 +1,54 @@
 <!DOCTYPE html>
 <html><head><meta charset="utf-8">
-<script src="mqtt.min.js"></script>
 <script src="simplepeer.min.js"></script>
 </head><body><script>
-// 手机端 P2P 桥接：MQTT 信令 + WebRTC 数据通道
+// 手机端 P2P 桥接：dshd White WebSocket 信令 + WebRTC 数据通道
 // Java 通过 P2PBridge JavascriptInterface 与本页面通信
 var peer = null;
-var mqttClient = null;
+var ws = null;
 var connected = false;
 
 function connectToDesktop(desktopPeerId) {
-  var MQTT_URL = 'wss://broker.emqx.io:8084/mqtt';
-  var TOPIC_SIGNAL = 'dsh/signal/' + desktopPeerId;
-  var TOPIC_ANSWER = 'dsh/signal/' + desktopPeerId + '/answer';
-  var TOPIC_REQUEST = 'dsh/request/' + desktopPeerId;
+  // dshd White 中继: WebSocket 信令 (8080) + TURN (3478)
+  var SIGNAL_URL = 'ws://111.229.224.168:8080/signal';
+  var desktopId = desktopPeerId;
 
-  mqttClient = mqtt.connect(MQTT_URL);
+  ws = new WebSocket(SIGNAL_URL);
 
-  mqttClient.on('connect', function() {
+  ws.onopen = function() {
     P2PBridge.onPeerReady(desktopPeerId);
-    mqttClient.subscribe(TOPIC_SIGNAL);
+    ws.send(JSON.stringify({ type: 'register', peerId: 'phone-' + Math.random().toString(36).substring(2, 8) }));
 
     // 发布连接请求：让桌面端进入应答状态（1 分钟窗口，每 5 秒发 offer）
-    mqttClient.publish(TOPIC_REQUEST, JSON.stringify({ type: 'request', from: 'phone' }));
-    P2PBridge.onError('已发出连接请求，等待桌面端应答…');
-  });
+    ws.send(JSON.stringify({ type: 'signal', to: desktopId, payload: { type: 'request', from: 'phone' } }));
+    P2PBridge.onStatus('已发出连接请求，等待桌面端应答…');
+  };
 
-  mqttClient.on('message', function(topic, message) {
-    if (topic === TOPIC_SIGNAL) {
-      try {
-        var msg = JSON.parse(message.toString());
+  ws.onmessage = function(event) {
+    try {
+      var msg = JSON.parse(event.data);
+      if (msg.type === 'signal' && msg.payload) {
+        var p = msg.payload;
         // 桌面端 UPnP 已开公网端口 → 通知 Java 直连（免 WebRTC），带访问令牌过鉴权门
-        if (msg.publicIp && msg.upnpOk) {
-          P2PBridge.onPublicIp(msg.publicIp, msg.port || 3080, msg.token || '');
+        if (p.publicIp && p.upnpOk) {
+          P2PBridge.onPublicIp(p.publicIp, p.port || 3080, p.token || '');
           return;
         }
-        if (msg.type === 'offer') {
+        if (p.type === 'offer') {
           peer = new SimplePeer({
             initiator: false,
             trickle: false,
             config: {
               iceServers: [
-                { urls: 'stun:stun.l.google.com:19302' },
-                { urls: 'stun:openrelay.metered.ca:80' },
-                // 免费 TURN（无需注册）：解决对称 NAT（4G）打洞失败
-                { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
-                { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
-                { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' },
+                { urls: 'stun:111.229.224.168:3478' },
+                // dshd White TURN 中继（静态凭据）: 解决对称 NAT（4G）打洞失败
+                { urls: 'turn:111.229.224.168:3478?transport=udp', username: 'dshd-turn', credential: 'turn-aa48266fe9aa07c8' },
+                { urls: 'turn:111.229.224.168:3478?transport=tcp', username: 'dshd-turn', credential: 'turn-aa48266fe9aa07c8' },
               ]
             }
           });
           peer.on('signal', function(answerData) {
-            mqttClient.publish(TOPIC_ANSWER, JSON.stringify({ type: 'answer', data: answerData }));
+            ws.send(JSON.stringify({ type: 'signal', to: desktopId, payload: { type: 'answer', data: answerData } }));
           });
           peer.on('connect', function() {
             connected = true;
@@ -67,14 +64,16 @@ function connectToDesktop(desktopPeerId) {
           });
           peer.on('error', function(e) { P2PBridge.onError(e.message); });
           peer.on('close', function() { connected = false; });
-          peer.signal(msg.data);
+          peer.signal(p.data);
         }
-      } catch (e) { P2PBridge.onError('解析失败: ' + e.message); }
-    }
-  });
+      }
+    } catch (e) { P2PBridge.onError('解析失败: ' + e.message); }
+  };
 
-  mqttClient.on('error', function(e) { P2PBridge.onError('MQTT: ' + e.message); });
-  mqttClient.on('offline', function() { P2PBridge.onError('MQTT 离线'); });
+  ws.onerror = function() { P2PBridge.onError('信令连接失败（检查 White 服务器）'); };
+  ws.onclose = function() {
+    if (!connected) P2PBridge.onError('信令连接断开');
+  };
 }
 
 // Java 调用：把 HTTP 请求发给桌面端

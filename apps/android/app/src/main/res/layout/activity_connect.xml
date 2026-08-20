@@ -28,6 +28,48 @@
             android:textColor="#a0a0b0"
             android:layout_marginBottom="24dp" />
 
+        <!-- ===== White 远程连接（新架构，推荐） ===== -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="#1b3a2a"
+            android:padding="16dp"
+            android:layout_marginBottom="12dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="White 远程连接（扫码或输入连接码）"
+                android:textSize="14sp"
+                android:textColor="#4ade80"
+                android:layout_marginBottom="8dp" />
+
+            <EditText
+                android:id="@+id/white_host_input"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:hint="White 服务器地址（如 http://111.229.224.168:3080）"
+                android:inputType="textUri"
+                android:textSize="16sp"
+                android:textColor="#e0e0e0"
+                android:textColorHint="#555"
+                android:background="#0f3460"
+                android:padding="8dp"
+                android:gravity="center"
+                android:text="http://111.229.224.168:3080" />
+
+            <Button
+                android:id="@+id/white_connect_button"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="8dp"
+                android:text="White 连接"
+                android:textSize="16sp"
+                android:textColor="#FFFFFF"
+                android:background="#28a745" />
+        </LinearLayout>
+
         <!-- ===== 远程连接（连接码） ===== -->
         <LinearLayout
             android:layout_width="match_parent"

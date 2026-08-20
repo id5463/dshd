@@ -59,11 +59,19 @@ export interface ConnectionConfig {
   trustedHosts?: string[]
   /** Maximum buffered JSON body for every `/api` request. */
   maxRequestBodyBytes?: number
+  /**
+   * Allow PRIVILEGED_METHODS (settings / credentials / pickDirectory /
+   * agentPreset / llm.discoverModels) from declared trustedHosts, not only
+   * loopback. Default false: keeps the configuration plane loopback-pinned for
+   * security. dshd White 远程访问（手机经 White 隧道连电脑）需要开启。
+   */
+  trustPrivilegedFromTrustedHosts?: boolean
 }
 
 export const Config: z<ConnectionConfig> = z.object({
   trustedHosts: z.array(String).default([]),
   maxRequestBodyBytes: z.natural().min(1).default(DEFAULT_MAX_REQUEST_BODY_BYTES),
+  trustPrivilegedFromTrustedHosts: z.boolean().default(false),
 })
 
 /**

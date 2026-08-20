@@ -1,0 +1,33 @@
+{
+  "appId": "com.dshd.brown",
+  "productName": "dshd Brown",
+  "directories": {
+    "output": "dist"
+  },
+  "files": [
+    "src/**/*",
+    "package.json"
+  ],
+  "extraResources": [
+    {
+      "from": "offline",
+      "to": "offline",
+      "filter": ["**/*"]
+    }
+  ],
+  "win": {
+    "target": "nsis",
+    "icon": "assets/icon.png"
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "artifactName": "dshd-Brown-${version}-win-x64.${ext}"
+  },
+  "asar": true,
+  "asarUnpack": [
+    "src/guardian/**/*",
+    "src/yellow/**/*"
+  ]
+}

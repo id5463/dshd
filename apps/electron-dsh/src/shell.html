@@ -37,8 +37,8 @@
 <body>
  <div id="sidebar">
  <div class="brand-block">
- <div class="brand">dshd <span class="red">Red</span></div>
- <div class="brand-sub">DeepSeek Harness 桌面端</div>
+ <div class="brand" id="brandLine">dshd <span class="red">Red</span></div>
+ <div class="brand-sub" id="brandSub">DeepSeek Harness 桌面端</div>
  </div>
  <div class="status-pill offline" id="statusPill"><span class="dot"></span><span id="statusText">DSH 未运行</span></div>
  <nav>
@@ -61,6 +61,13 @@
  const shell = window.dshdShell
  const params = new URLSearchParams(window.location.search)
  const port = params.get('port') || '3080'
+ const brand = params.get('brand') || 'red'
+ if (brand === 'brown') {
+  const bl = document.getElementById('brandLine')
+  if (bl) { bl.innerHTML = 'dshd <span style="color:#8b5a2b">Brown</span>'; bl.title = 'dshd Brown 离线预装版' }
+  const bs = document.getElementById('brandSub')
+  if (bs) bs.textContent = 'DeepSeek Harness 离线预装版'
+ }
  const statusPill = document.getElementById('statusPill')
  const statusText = document.getElementById('statusText')
  const foot = document.getElementById('foot')

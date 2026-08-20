@@ -504,11 +504,27 @@ function findModelConfig() {
   return { provId: provId || 'deepseek-official', model, baseURL, key: key ? key.key : null }
 }
 
+/** 把带引号的命令行字符串解析为 argv (支持路径含空格: "C:\Program Files\..." 整体成一段) */
+function parseCommandLine(str) {
+  const out = []
+  let cur = ''
+  let inQuote = false
+  for (const ch of String(str)) {
+    if (ch === '"') { inQuote = !inQuote; continue }
+    if (ch === ' ' && !inQuote) {
+      if (cur) { out.push(cur); cur = '' }
+      continue
+    }
+    cur += ch
+  }
+  if (cur) out.push(cur)
+  return out
+}
+
 /** 解析独立的 dsh CLI: 显式指定 > 本机 DSH 源码(开发) > npx 独立安装(不要求装 DSH) */
 function resolveDshCli() {
   if (process.env.DSH_GREEN_DSH) {
-    const parts = String(process.env.DSH_GREEN_DSH).split(' ')
-    return { argv: parts, note: 'DSH_GREEN_DSH 指定', shell: false }
+    return { argv: parseCommandLine(process.env.DSH_GREEN_DSH), note: 'DSH_GREEN_DSH 指定', shell: false }
   }
   const dev = [
     path.join(__dirname, '..', '..', '..', 'apps', 'cli', 'lib', 'bin.js'),   // Red 内置 (apps/electron-dsh/src/guardian → 仓库根)

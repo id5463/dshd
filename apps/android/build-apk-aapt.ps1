@@ -60,7 +60,9 @@ Write-Host "  DEX conversion OK" -ForegroundColor Green
 
 # Step 4: Package APK with aapt
 Write-Host "[4/5] Packaging APK..." -ForegroundColor Yellow
-& "$BuildTools\aapt.exe" package -f -M $manifest -S $resDir -I "$Platform\android.jar" --min-sdk-version 24 --target-sdk-version 33 --version-code 1 --version-name "$(Get-Date -Format '1.0.MMddHHmm')" -F "$OutputDir\obj\app-unsigned.apk" --auto-add-overlay 2>&1
+$assetsDir = "$AppSrc\assets"
+if (-not (Test-Path $assetsDir)) { throw "assets dir not found: $assetsDir" }
+& "$BuildTools\aapt.exe" package -f -M $manifest -S $resDir -A $assetsDir -I "$Platform\android.jar" --min-sdk-version 24 --target-sdk-version 33 --version-code 1 --version-name "$(Get-Date -Format '1.0.MMddHHmm')" -F "$OutputDir\obj\app-unsigned.apk" --auto-add-overlay 2>&1
 if ($LASTEXITCODE -ne 0) { throw "aapt package failed" }
 
 # Add classes.dex

@@ -34,12 +34,17 @@ public class LocalProxyServer {
 
     /** 启动局域网模式代理 */
     public static LocalProxyServer startLan(String targetHost, int targetPort, ProxyListener listener) {
-        return start(new Config(targetHost, targetPort, null), listener);
+        return start(new Config(targetHost, targetPort, null, null), listener);
+    }
+
+    /** 启动 White 隧道代理: 透明 TCP + 先发 PEER 路由行 (VPN 式) */
+    public static LocalProxyServer startWhite(String targetHost, int targetPort, String peerId, ProxyListener listener) {
+        return start(new Config(targetHost, targetPort, null, peerId), listener);
     }
 
     /** 启动远程模式代理（经 P2P 桥接） */
     public static LocalProxyServer startRemote(P2PBridgeManager bridge, ProxyListener listener) {
-        return start(new Config(null, 0, bridge), listener);
+        return start(new Config(null, 0, bridge, null), listener);
     }
 
     private static LocalProxyServer start(Config config, ProxyListener listener) {
@@ -56,15 +61,17 @@ public class LocalProxyServer {
         active = null;
     }
 
-    /** 上游配置：LAN 用 host/port，REMOTE 用 bridge */
+    /** 上游配置：LAN/White 用 host/port + 可选路由 peerId，REMOTE 用 bridge */
     private static class Config {
         final String targetHost;
         final int targetPort;
         final P2PBridgeManager bridge;
-        Config(String targetHost, int targetPort, P2PBridgeManager bridge) {
+        final String routePeerId; // White 隧道路由: 连接后先发 "PEER <id>\r\n"
+        Config(String targetHost, int targetPort, P2PBridgeManager bridge, String routePeerId) {
             this.targetHost = targetHost;
             this.targetPort = targetPort;
             this.bridge = bridge;
+            this.routePeerId = routePeerId;
         }
     }
 
@@ -118,7 +125,7 @@ public class LocalProxyServer {
         }
     }
 
-    // ===== LAN 模式：透明 TCP 转发 =====
+    // ===== LAN / White 模式：透明 TCP 转发 =====
 
     private void handleLan(Socket client) {
         Socket upstream = null;
@@ -127,10 +134,15 @@ public class LocalProxyServer {
             upstream = new Socket();
             upstream.setTcpNoDelay(true);
             upstream.connect(new InetSocketAddress(config.targetHost, config.targetPort), 5000);
-            Log.d(TAG, "LAN 连接成功 -> " + config.targetHost + ":" + config.targetPort);
+            // White 隧道模式: 先发路由行 "PEER <peerId>\r\n", 之后字节流透传
+            if (config.routePeerId != null) {
+                upstream.getOutputStream().write(("PEER " + config.routePeerId + "\r\n").getBytes("UTF-8"));
+                upstream.getOutputStream().flush();
+            }
+            Log.d(TAG, "连接成功 -> " + config.targetHost + ":" + config.targetPort + (config.routePeerId != null ? " peer=" + config.routePeerId : ""));
             pipe(client, upstream);
         } catch (IOException e) {
-            Log.e(TAG, "LAN 转发失败: " + e.getMessage());
+            Log.e(TAG, "转发失败: " + e.getMessage());
         } finally {
             closeQuietly(client);
             closeQuietly(upstream);

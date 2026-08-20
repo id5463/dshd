@@ -1,0 +1,4 @@
+# dshd Brown 初始 settings 模板（首次启动时写入空的 DSH_HOME）。
+# API 密钥不在此文件：请在界面“连接设置”中填写，或写入 .credentials.yaml。
+agent-presets:
+  default: standard

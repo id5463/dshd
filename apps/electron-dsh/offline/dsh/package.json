@@ -1,0 +1,9 @@
+{
+  "name": "dshd-brown-offline",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Brown offline DSH runtime snapshot (node_modules closure, no dev deps)",
+  "dependencies": {
+    "@deepseek-ai/dsh": "0.1.0-rc.7"
+  }
+}

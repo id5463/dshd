@@ -1,30 +1,26 @@
 <!DOCTYPE html>
 <html><head><meta charset="utf-8"></head><body>
 <script>
-console.log('P2P: bridge script starting')
+console.log('P2P: bridge script starting (WebSocket signaling)')
 window.onerror = function (msg, src, line) {
  console.error('P2P: window error:', msg, src, line)
  try { require('electron').ipcRenderer.send('p2p-error', String(msg)) } catch (e) {}
 }
-// P2P 桥接 - 通过 MQTT (EMQX 公共 broker) 交换信令
+// P2P 桥接 - 经 dshd White WebSocket 信令交换 SDP/ICE，WebRTC 数据通道传 HTTP
 const { ipcRenderer } = require('electron')
 const SimplePeer = require('simple-peer')
 
-// Node 版 mqtt（渲染进程 nodeIntegration 下可用；浏览器版 require 后无.connect）
-const mqtt = require('mqtt')
-
-const peerId = 'dsh-' + Math.random().toString(36).substring(2, 6).toUpperCase()
-const MQTT_URL = 'wss://broker.emqx.io:8084/mqtt'
-const TOPIC_SIGNAL = 'dsh/signal/' + peerId
-const TOPIC_ANSWER = 'dsh/signal/' + peerId + '/answer'
-const TOPIC_REQUEST = 'dsh/request/' + peerId
+// 桌面端连接码: 主进程 store 生成并注入 (UI 显示的一致)，确保手机用显示的码能连上
+const peerId = (new URLSearchParams(location.search).get('peerId')) || ('dsh-' + Math.random().toString(36).substring(2, 6).toUpperCase())
+// dshd White 中继: WebSocket 信令 (8080) + TURN (3478)
+const SIGNAL_URL = 'ws://111.229.224.168:8080/signal'
 
 // 应答状态：手机发请求后进入，1 分钟窗口内每 5 秒发一次 offer
 const RESPOND_WINDOW_MS = 60000
 const RESPOND_INTERVAL_MS = 5000
 
 let peer = null
-let mqttClient = null
+let ws = null
 let connected = false
 let lastOffer = null
 let responding = false
@@ -33,7 +29,7 @@ let respondInterval = null
 let remoteInfo = null // { publicIp, port, upnpOk }
 
 function publishOffer() {
- if (!lastOffer) return
+ if (!lastOffer || !ws) return
  // 附上公网 IP + UPnP 状态 + 访问令牌，手机可优先直连（免 WebRTC，且能通过鉴权门）
  let msg = lastOffer
  if (remoteInfo && remoteInfo.publicIp) {
@@ -46,12 +42,15 @@ function publishOffer() {
  msg = JSON.stringify(obj)
  } catch (e) {}
  }
- mqttClient.publish(TOPIC_SIGNAL, msg, { retain: true }, () => {})
+ ws.send(JSON.stringify({ type: 'signal', to: lastRequestPeer, payload: JSON.parse(msg) }))
  console.log('P2P: Offer published (respond window)')
 }
 
-function startResponding() {
+let lastRequestPeer = null
+
+function startResponding(fromPeer) {
  responding = true
+ lastRequestPeer = fromPeer
  publishOffer()
  if (!respondInterval) {
  respondInterval = setInterval(() => {
@@ -73,18 +72,12 @@ function stopResponding() {
 }
 
 function init() {
- console.log('P2P: Connecting to MQTT broker...')
- mqttClient = mqtt.connect(MQTT_URL)
+ console.log('P2P: Connecting to White signaling server...')
+ ws = new WebSocket(SIGNAL_URL)
 
- mqttClient.on('connect', () => {
- console.log('P2P: MQTT connected, peer ID:', peerId)
-
- // 订阅 answer（等手机回复）+ request（手机发起连接）
- mqttClient.subscribe([TOPIC_ANSWER, TOPIC_REQUEST], (err) => {
- if (err) { console.error('P2P: Subscribe error:', err); return }
- console.log('P2P: Subscribed to', TOPIC_ANSWER, '+', TOPIC_REQUEST)
- ipcRenderer.send('p2p-ready', peerId)
- })
+ ws.onopen = () => {
+ console.log('P2P: signaling connected, register', peerId)
+ ws.send(JSON.stringify({ type: 'register', peerId }))
 
  // 创建 simple-peer 发起方
  peer = new SimplePeer({
@@ -92,12 +85,10 @@ function init() {
  trickle: false,
  config: {
  iceServers: [
- { urls: 'stun:stun.l.google.com:19302' },
- { urls: 'stun:openrelay.metered.ca:80' },
- // 免费 TURN（无需注册）：解决对称 NAT（手机 4G）打洞失败
- { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
- { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
- { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' },
+ { urls: 'stun:111.229.224.168:3478' },
+ // dshd White TURN 中继（静态凭据）: 解决对称 NAT（手机 4G）打洞失败
+ { urls: 'turn:111.229.224.168:3478?transport=udp', username: 'dshd-turn', credential: 'turn-aa48266fe9aa07c8' },
+ { urls: 'turn:111.229.224.168:3478?transport=tcp', username: 'dshd-turn', credential: 'turn-aa48266fe9aa07c8' },
  ],
  },
  })
@@ -137,29 +128,40 @@ function init() {
  connected = false
  ipcRenderer.send('p2p-disconnected', peerId)
  })
- })
 
- // 收到 MQTT 消息
- mqttClient.on('message', (topic, message) => {
- if (topic === TOPIC_ANSWER) {
+ ipcRenderer.send('p2p-ready', peerId)
+ }
+
+ ws.onmessage = (event) => {
  try {
- const msg = JSON.parse(message.toString())
- if (msg.type === 'answer' && peer) {
- peer.signal(msg.data)
+ const msg = JSON.parse(event.data)
+ if (msg.type === 'registered') {
+ console.log('P2P: registered as', msg.peerId)
+ }
+ if (msg.type === 'signal' && msg.payload) {
+ const from = msg.from
+ const p = msg.payload
+ if (p.type === 'answer' && peer) {
+ peer.signal(p.data)
  console.log('P2P: Answer received')
+ } else if (p.type === 'request') {
+ // 手机请求连接 → 进入应答状态
+ console.log('P2P: 收到手机连接请求 from', from)
+ startResponding(from)
  }
- } catch (e) { console.error('P2P: Invalid answer:', e) }
- } else if (topic === TOPIC_REQUEST) {
- // 手机请求连接 → 进入应答状态（1 分钟窗口，每 5 秒发一次）
- console.log('P2P: 收到手机连接请求')
- startResponding()
  }
- })
+ } catch (e) { console.error('P2P: Invalid message:', e) }
+ }
 
- mqttClient.on('error', (err) => {
- console.error('P2P: MQTT error:', err.message)
- ipcRenderer.send('p2p-error', 'MQTT: ' + err.message)
- })
+ ws.onerror = (e) => {
+ console.error('P2P: signaling error')
+ ipcRenderer.send('p2p-error', '信令连接失败（检查 White 服务器）')
+ }
+
+ ws.onclose = () => {
+ console.log('P2P: signaling closed')
+ if (!connected) ipcRenderer.send('p2p-error', '信令连接断开')
+ }
 }
 
 // 接收 HTTP 响应并发送回手机

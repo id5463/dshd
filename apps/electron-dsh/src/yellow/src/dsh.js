@@ -45,12 +45,28 @@ function errorOf(r) {
 /** 主 DSH 端口 */
 function dshPort() { return Number(process.env.DSH_PORT) || 3080 }
 
+/** 把带引号的命令行字符串解析为 argv (支持路径含空格: "C:\Program Files\..." 整体成一段) */
+function parseCommandLine(str) {
+  const out = []
+  let cur = ''
+  let inQuote = false
+  for (const ch of String(str)) {
+    if (ch === '"') { inQuote = !inQuote; continue }
+    if (ch === ' ' && !inQuote) {
+      if (cur) { out.push(cur); cur = '' }
+      continue
+    }
+    cur += ch
+  }
+  if (cur) out.push(cur)
+  return out
+}
+
 /** 解析独立 dsh CLI (与 dshd Green 同款): 显式 > 本机 DSH 源码 > npx */
 function resolveDshCli() {
   if (process.env.DSH_GREEN_DSH || process.env.DSH_YELLOW_DSH) {
     const p = process.env.DSH_YELLOW_DSH || process.env.DSH_GREEN_DSH
-    const parts = String(p).split(' ')
-    return { argv: parts, note: 'DSH_YELLOW_DSH 指定', shell: false }
+    return { argv: parseCommandLine(p), note: 'DSH_YELLOW_DSH 指定', shell: false }
   }
   const dev = [
     path.join(__dirname, '..', '..', '..', 'apps', 'cli', 'lib', 'bin.js'),

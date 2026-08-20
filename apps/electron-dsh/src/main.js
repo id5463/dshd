@@ -4,15 +4,25 @@ const { spawn } = require('child_process')
 const http = require('http')
 const https = require('https')
 const dgram = require('dgram')
+const crypto = require('crypto')
 const Store = require('electron-store')
 const QRCode = require('qrcode')
 const { locales, defaultLocale } = require('./locale.js')
 const { createGate } = require('./lan-gate.js')
+const { startWhiteTunnel } = require('./white-tunnel.js')
 
 // 社区功能集成 (MIT): dsh-Remote 网关 (Blank-not-black/dsh-Remote)
 const REMOTE_GATEWAY = path.join(__dirname, 'gateway', 'gateway.js')
 // 自动更新来源: 本产品公开仓库
 const UPDATE_REPO = 'id5463/dshd'
+
+// 连接码字符集: 不含易混淆 0/o/1/i/l, 生成 8 位小写
+const PEER_CHARS = 'abcdefghjkmnpqrstuvwxyz23456789'
+function genPeerId() {
+  let s = ''
+  for (let i = 0; i < 8; i++) s += PEER_CHARS[Math.floor(Math.random() * PEER_CHARS.length)]
+  return s
+}
 
 const store = new Store({
   defaults: {
@@ -20,10 +30,19 @@ const store = new Store({
     port: 3080,
     windowBounds: { width: 1200, height: 800 },
     autoStartDsh: true,
-    peerId: 'dsh-' + Math.random().toString(36).substring(2, 6).toUpperCase(),
+    // 连接码: 8 位, 统一小写, 不含易混淆字符 0/o/1/i (用户输入不区分大小写, 内部归一为小写)
+    peerId: 'dsh-' + genPeerId(),
     // 远程访问令牌: LAN 网关 / 手机直连鉴权用 (随机, 连接窗口可见)
     remoteToken: 'tk-' + Math.random().toString(36).substring(2, 10) + Math.random().toString(36).substring(2, 10),
     gatewayPort: 8787,
+    // dshd White 反向隧道（新架构）: 手机经 White 公网端口访问本机 DSH
+    whiteTunnel: {
+      enabled: true,
+      host: '111.229.224.168',
+      port: 8085,
+      token: 'dshd-white-tun-2026',
+      publicPort: 3080,
+    },
     lang: defaultLocale,
   },
 })
@@ -55,7 +74,9 @@ function createP2PBridge() {
       contextIsolation: false,
     },
   })
-  p2pBridge.loadFile(path.join(__dirname, 'p2p-bridge.html'))
+  p2pBridge.loadFile(path.join(__dirname, 'p2p-bridge.html'), {
+    query: { peerId: store.get('peerId') },
+  })
   p2pBridge.on('closed', () => { p2pBridge = null })
 }
 
@@ -379,6 +400,53 @@ function startLanProxy() {
   }
 }
 
+// ====== dshd White 反向隧道（新架构） ======
+// 手机经 White 公网端口访问本机 DSH web (127.0.0.1:3080)，无需 UPnP/端口映射
+// 安全: 每台 Red 生成唯一动态访问令牌, 注册给 White 做入口校验, 手机扫码获得
+let whiteTunnelInstance = null
+
+function whiteAccessToken() {
+  let t = store.get('whiteAccessToken')
+  if (!t) {
+    t = 'wt-' + crypto.randomBytes(24).toString('base64url')
+    store.set('whiteAccessToken', t)
+  }
+  return t
+}
+
+function startWhiteTunnelIfConfigured() {
+  try {
+    const cfg = store.get('whiteTunnel')
+    if (!cfg || !cfg.enabled || !cfg.host || !cfg.token) {
+      console.log('dshd Red: White 隧道未配置，跳过')
+      return
+    }
+    if (isBrown()) {
+      console.log('dshd Red: Brown 离线版不启用 White 隧道')
+      return
+    }
+    whiteTunnelInstance = startWhiteTunnel({
+      whiteHost: cfg.host,
+      whitePort: cfg.port || 8085,
+      whiteToken: cfg.token,
+      accessToken: whiteAccessToken(),
+      peerId: store.get('peerId'),
+      localPort: store.get('port') || 3080,
+      gatewayPort: gatewayPort(),
+      gatewayToken: gatewayToken(),
+      onStatus: (msg) => {
+        console.log(`dshd Red: White隧道 ${msg}`)
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          try { mainWindow.webContents.send('white-tunnel-status', msg) } catch (e) {}
+        }
+      },
+    })
+    app.on('before-quit', () => { if (whiteTunnelInstance) whiteTunnelInstance.stop() })
+  } catch (err) {
+    console.log('dshd Red: White 隧道启动失败:', err.message)
+  }
+}
+
 // ====== 运行时管理（自动安装 Node.js / DSH） ======
 
 function runtimeDir() { return path.join(app.getPath('userData'), 'runtime') }
@@ -387,9 +455,19 @@ function sendBootProgress(loading, data) {
   try { if (loading && !loading.isDestroyed()) loading.webContents.send('boot-progress', data) } catch (e) {}
 }
 
-/** 找可用的 node/npm：先 PATH，再本地 runtime 目录 */
+/** 找可用的 node/npm: Brown 快照 > PATH > 本地 runtime 目录 */
 function findNodeRuntime() {
   return new Promise((resolve) => {
+    const fs = require('fs')
+    // Brown 离线模式: 快照内的 node runtime 优先 (版本固定, 不依赖系统 PATH)
+    const off = offlineDir()
+    if (off) {
+      const offlineNode = path.join(off, 'node', 'node.exe')
+      if (fs.existsSync(offlineNode)) {
+        resolve({ node: offlineNode, npm: path.join(path.dirname(offlineNode), 'npm.cmd'), local: true, offline: true })
+        return
+      }
+    }
     const { execFile } = require('child_process')
     execFile('node', ['--version'], (err, out) => {
       if (!err) {
@@ -605,9 +683,82 @@ async function setupRemoteAccess() {
   }
 }
 
+// ====== Brown 离线模式（预装快照） ======
+
+/**
+ * Brown 离线快照目录: 打包后 process.resourcesPath/offline, 开发 __dirname/../offline。
+ * 存在即视为 Brown 模式: node runtime、DSH 闭包、profile 模板全部自包含, 不依赖网络。
+ * 仅打包产物启用 Brown (app.isPackaged); 开发态可用 DSH_BROWN=1 显式模拟。
+ */
+function offlineDir() {
+  const fs = require('fs')
+  const isPackaged = (process.env.DSH_BROWN === '1') || (typeof app !== 'undefined' && app.isPackaged)
+  if (!isPackaged) return null
+  const candidates = []
+  try { candidates.push(path.join(process.resourcesPath, 'offline')) } catch (e) {}
+  candidates.push(path.join(__dirname, '..', 'offline'))
+  for (const p of candidates) {
+    try { if (fs.existsSync(path.join(p, 'dsh', 'node_modules'))) return p } catch (e) {}
+  }
+  return null
+}
+
+/** Brown 模式是否启用（打包后 resourcesPath/offline, 开发 offline/ 均探测） */
+function isBrown() { return !!offlineDir() }
+
+/**
+ * Brown 首次启动: DSH_HOME 尚无 settings.yaml 时, 从离线快照搭建
+ * profiles/web 模板 + settings.yaml 模板 + skills + Yellow 台账骨架。
+ * 已有配置则原样保留 (Brown 是免安装预装版, 不覆盖用户已有 DSH)。
+ */
+function brownBootstrapIfNeeded() {
+  const fs = require('fs')
+  const off = offlineDir()
+  if (!off) return
+  const home = dshHome()
+  const marker = path.join(home, 'settings.yaml')
+  if (fs.existsSync(marker)) return // 已初始化过
+  try {
+    // profiles/web 模板
+    const profileSrc = path.join(off, 'profile', 'web')
+    if (fs.existsSync(profileSrc)) {
+      fs.mkdirSync(path.join(home, 'profiles', 'web'), { recursive: true })
+      for (const f of ['package.json', 'cordis.yml', 'cordis.patch.yml', 'pnpm-workspace.yaml']) {
+        const src = path.join(profileSrc, f)
+        if (fs.existsSync(src)) fs.copyFileSync(src, path.join(home, 'profiles', 'web', f))
+      }
+    }
+    // settings.yaml 模板
+    const settingsSrc = path.join(off, 'settings.yaml')
+    if (fs.existsSync(settingsSrc)) {
+      fs.mkdirSync(home, { recursive: true })
+      fs.copyFileSync(settingsSrc, marker)
+    }
+    // skills 预装 (离线快照自带的技能直接进 DSH_HOME/skills)
+    const skillsSrc = path.join(off, 'skills')
+    if (fs.existsSync(skillsSrc)) {
+      fs.cpSync(skillsSrc, path.join(home, 'skills'), { recursive: true })
+    }
+    // Yellow 台账/缓存骨架 (用户目录首次出现时创建)
+    const yellowHome = path.join(require('os').homedir(), '.dshd-yellow')
+    if (!fs.existsSync(yellowHome) && fs.existsSync(path.join(off, 'yellow'))) {
+      fs.cpSync(path.join(off, 'yellow'), yellowHome, { recursive: true })
+    }
+    console.log('dshd Brown: 已从离线快照初始化 DSH_HOME ' + home)
+  } catch (e) {
+    console.error('dshd Brown: 离线初始化失败:', e.message)
+  }
+}
+
 // ====== DSH 服务器管理 ======
 
 function findDshCommand() {
+  // Brown 离线模式: 直接使用快照内的 DSH 闭包, 不查 npx
+  const off = offlineDir()
+  if (off) {
+    const offlineCli = path.join(off, 'dsh', 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
+    try { if (require('fs').existsSync(offlineCli)) return offlineCli } catch (e) {}
+  }
   const devPaths = [
     path.join(__dirname, '..', '..', '..', 'node_modules', '.bin', 'dsh'),
     path.join(__dirname, '..', '..', '..', 'node_modules', '.bin', 'dsh.cmd'),
@@ -662,6 +813,13 @@ function startDshInBackground(host, port, runtime, loading) {
       if (lanIp !== '127.0.0.1') break
     }
     const args = ['--profile', 'web', '--trusted-host', lanIp]
+    // dshd White 隧道: 手机经 White 公网 IP 访问, 需把 White 地址加入 trusted-host, 否则 DSH 对敏感 API 返回 403
+    try {
+      const whiteCfg = store.get('whiteTunnel')
+      if (whiteCfg && whiteCfg.host) {
+        args.push('--trusted-host', whiteCfg.host)
+      }
+    } catch (e) {}
     if (port !== 3080) args.push('--port', String(port))
 
     // 决定启动命令：开发环境用本地 dsh；否则用 npx @deepseek-ai/dsh
@@ -695,7 +853,8 @@ function startDshInBackground(host, port, runtime, loading) {
         : app.getPath('userData'),
       detached: false,
       stdio: ['ignore', 'pipe', 'pipe'],
-      shell: !devDsh || devDsh === 'dsh' || runtime ? (process.platform === 'win32') : false,
+      // Brown 离线模式: 快照 node.exe + 快照 bin.js 均为绝对路径, 直接 spawn 不经过 cmd
+      shell: isBrown() ? false : (!devDsh || devDsh === 'dsh' || runtime ? (process.platform === 'win32') : false),
       env,
     })
 
@@ -1764,8 +1923,17 @@ function runYellow(args, stream) {
     const cli = path.join(__dirname, 'yellow', 'bin', 'dshd-yellow.js')
     const env = { ...process.env, DSH_HOME: dshHome(), ELECTRON_RUN_AS_NODE: '1' }
     try {
+      // Brown 离线模式: 快照内 DSH 闭包
+      const off = offlineDir()
+      if (off) {
+        const offCli = path.join(off, 'dsh', 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
+        const offNode = path.join(off, 'node', 'node.exe')
+        if (require('fs').existsSync(offCli) && require('fs').existsSync(offNode)) {
+          env.DSH_YELLOW_DSH = '"' + offNode + '" "' + offCli + '"'
+        }
+      }
       const libCli = path.join(__dirname, '..', '..', '..', 'apps', 'cli', 'lib', 'bin.js')
-      if (require('fs').existsSync(libCli)) env.DSH_YELLOW_DSH = 'node ' + libCli
+      if (!env.DSH_YELLOW_DSH && require('fs').existsSync(libCli)) env.DSH_YELLOW_DSH = 'node ' + libCli
     } catch (e) { /* 默认 npx */ }
     const child = spawn(process.execPath, [cli, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] })
     let out = ''
@@ -1939,6 +2107,9 @@ function createConnectionWindow() {
       gatewayUrl: 'http://' + lanIp + ':' + gatewayPort(),
       gatewayToken: gatewayToken(),
       gatewayAdmin: 'http://127.0.0.1:' + gatewayPort() + '/admin',
+      // dshd White 隧道（新架构）: 手机扫码后直接经公网隧道连本机
+      whiteUrl: 'http://' + (store.get('whiteTunnel.host') || '111.229.224.168') + ':' + (store.get('whiteTunnel.publicPort') || 3080),
+      whiteToken: whiteAccessToken(),
     },
   })
 }
@@ -1965,7 +2136,7 @@ function createWindow() {
   // (WebContentsView 视口可靠跟随 setBounds, 避免 <webview> guest 卡 150px 的问题)
   mainWindow = new BrowserWindow({
     width, height, minWidth: 720, minHeight: 480,
-    title: 'dshd Red',
+    title: isBrown() ? 'dshd Brown' : 'dshd Red',
     backgroundColor: '#0f0f1e',
     webPreferences: {
       nodeIntegration: false, contextIsolation: true,
@@ -1975,7 +2146,7 @@ function createWindow() {
   })
 
   mainWindow.loadFile(path.join(__dirname, 'shell.html'), {
-    query: { dsUrl: url, port: String(port) },
+    query: { dsUrl: url, port: String(port), brand: isBrown() ? 'brown' : 'red' },
   }).catch(() => {})
 
   // DSH UI 视图
@@ -2094,15 +2265,24 @@ async function setupMigrateImport() {
 
 let guardianWindow = null
 
-/** 运行内置 dshd-green CLI, 不向窗口推送 (结构化 JSON 用), 返回输出 */
+/** 运行内置 dshd-green CLI (vendor 在 src/guardian), 返回输出 */
 function runGreenSilent(args) {
   return new Promise((resolve) => {
     const cli = path.join(__dirname, 'guardian', 'dshd-green-cli.js')
     const env = { ...process.env, DSH_HOME: dshHome(), ELECTRON_RUN_AS_NODE: '1' }
     try {
+      // Brown 离线模式: 快照内 DSH 闭包
+      const off = offlineDir()
+      if (off) {
+        const offCli = path.join(off, 'dsh', 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
+        const offNode = path.join(off, 'node', 'node.exe')
+        if (require('fs').existsSync(offCli) && require('fs').existsSync(offNode)) {
+          env.DSH_GREEN_DSH = '"' + offNode + '" "' + offCli + '"'
+        }
+      }
       const libCli = path.join(__dirname, '..', '..', '..', 'apps', 'cli', 'lib', 'bin.js')
-      if (require('fs').existsSync(libCli)) env.DSH_GREEN_DSH = 'node ' + libCli
-      else {
+      if (!env.DSH_GREEN_DSH && require('fs').existsSync(libCli)) env.DSH_GREEN_DSH = 'node ' + libCli
+      else if (!env.DSH_GREEN_DSH) {
         const devDsh = findDshCommand()
         if (devDsh !== 'dsh' && devDsh.endsWith('.js')) env.DSH_GREEN_DSH = 'node ' + devDsh
       }
@@ -2121,11 +2301,19 @@ function runGreen(args) {
   return new Promise((resolve) => {
     const cli = path.join(__dirname, 'guardian', 'dshd-green-cli.js')
     const env = { ...process.env, DSH_HOME: dshHome(), ELECTRON_RUN_AS_NODE: '1' }
-    // 救援进程的 dsh CLI: 开发环境指向本仓库编译版 CLI (无需 tsx), 生产环境走 npx 独立安装
+    // 救援进程的 dsh CLI: Brown 快照 > 本仓库编译版 CLI (开发) > npx 独立安装
     try {
+      const off = offlineDir()
+      if (off) {
+        const offCli = path.join(off, 'dsh', 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
+        const offNode = path.join(off, 'node', 'node.exe')
+        if (require('fs').existsSync(offCli) && require('fs').existsSync(offNode)) {
+          env.DSH_GREEN_DSH = '"' + offNode + '" "' + offCli + '"'
+        }
+      }
       const libCli = path.join(__dirname, '..', '..', '..', 'apps', 'cli', 'lib', 'bin.js')
-      if (require('fs').existsSync(libCli)) env.DSH_GREEN_DSH = 'node ' + libCli
-      else {
+      if (!env.DSH_GREEN_DSH && require('fs').existsSync(libCli)) env.DSH_GREEN_DSH = 'node ' + libCli
+      else if (!env.DSH_GREEN_DSH) {
         const devDsh = findDshCommand()
         if (devDsh !== 'dsh' && devDsh.endsWith('.js')) env.DSH_GREEN_DSH = 'node ' + devDsh
       }
@@ -2261,7 +2449,7 @@ function rebuildMenu() {
 
 function createTray() {
   tray = new Tray(nativeImage.createEmpty())
-  tray.setToolTip(t('app_title'))
+  tray.setToolTip(isBrown() ? 'dshd Brown' : t('app_title'))
   rebuildMenu()
   tray.on('double-click', () => { if (mainWindow) { mainWindow.show(); mainWindow.focus() } })
 }
@@ -2286,6 +2474,9 @@ function restartDsh() {
 // ====== 启动 ======
 
 app.whenReady().then(async () => {
+  // Brown 离线模式: 首次启动时从快照搭建 DSH_HOME (必须在任何 DSH 启动前)
+  brownBootstrapIfNeeded()
+
   const host = store.get('host')
   const port = store.get('port')
 
@@ -2295,9 +2486,11 @@ app.whenReady().then(async () => {
   // 启动 DSH Remote 安全网关 (token 鉴权 + 文件传输, 集成自 dsh-Remote)
   startRemoteGateway()
 
-  // 自动更新检查: 启动 10 秒后首查, 之后每 6 小时一次
-  setTimeout(() => checkForUpdates(true), 10000)
-  setInterval(() => checkForUpdates(true), 6 * 3600 * 1000)
+  // 自动更新检查: 启动 10 秒后首查, 之后每 6 小时一次 (Brown 离线版不检查)
+  if (!isBrown()) {
+    setTimeout(() => checkForUpdates(true), 10000)
+    setInterval(() => checkForUpdates(true), 6 * 3600 * 1000)
+  }
 
   // 任务完成通知: 每 2.5 秒轮询会话状态
   setInterval(pollSessionStatus, 2500)
@@ -2310,6 +2503,9 @@ app.whenReady().then(async () => {
 
   // 启动 simple-peer 桥接
   createP2PBridge()
+
+  // dshd White 反向隧道（新架构）: 把本机 3080 暴露为 White 公网端口，手机直连
+  startWhiteTunnelIfConfigured()
 
   // UPnP 自动开端口 + 拿公网 IP（零配置远程）
   setupRemoteAccess()
