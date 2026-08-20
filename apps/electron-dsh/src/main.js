@@ -9,7 +9,6 @@ const Store = require('electron-store')
 const QRCode = require('qrcode')
 const { locales, defaultLocale } = require('./locale.js')
 const { createGate } = require('./lan-gate.js')
-const { startWhiteTunnel } = require('./white-tunnel.js')
 
 // 强制 electron 网络直连 (不走系统代理): White 隧道等 TCP 连接必须直连公网 IP,
 // 系统代理 (如 127.0.0.1:7897) 会拦截/挂起这些连接 (ProxyOverride 未覆盖公网 IP)
@@ -407,7 +406,6 @@ function startLanProxy() {
 // ====== dshd White 反向隧道（新架构） ======
 // 手机经 White 公网端口访问本机 DSH web (127.0.0.1:3080)，无需 UPnP/端口映射
 // 安全: 每台 Red 生成唯一动态访问令牌, 注册给 White 做入口校验, 手机扫码获得
-let whiteTunnelInstance = null
 
 function whiteAccessToken() {
   let t = store.get('whiteAccessToken')
@@ -417,6 +415,14 @@ function whiteAccessToken() {
   }
   return t
 }
+
+// White 隧道子进程 (独立 node 进程, 避开 electron 主进程网络栈问题)
+// 1) gzip-proxy-worker:  DSH 响应 gzip 压缩 (3081 → 3080), 长对话历史隧道传输省 ~8 倍
+// 2) white-tunnel-worker: 第一信道 dsh-xp645bz8 → gzip 代理 3081 (手机主连接)
+// 3) filebox-worker:     第二信道 dsh-mobbox → 文件盒 (手机上传/下载/接收)
+let whiteTunnelChild = null
+let fileboxChild = null
+let gzipProxyChild = null
 
 function startWhiteTunnelIfConfigured() {
   try {
@@ -429,23 +435,55 @@ function startWhiteTunnelIfConfigured() {
       console.log('dshd Red: Brown 离线版不启用 White 隧道')
       return
     }
-    whiteTunnelInstance = startWhiteTunnel({
-      whiteHost: cfg.host,
-      whitePort: cfg.port || 8085,
-      whiteToken: cfg.token,
-      accessToken: whiteAccessToken(),
-      peerId: store.get('peerId'),
-      localPort: store.get('port') || 3080,
-      gatewayPort: gatewayPort(),
-      gatewayToken: gatewayToken(),
-      onStatus: (msg) => {
-        console.log(`dshd Red: White隧道 ${msg}`)
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          try { mainWindow.webContents.send('white-tunnel-status', msg) } catch (e) {}
+    const peerId = store.get('peerId')
+    const accessToken = whiteAccessToken()
+    const commonEnv = {
+      ...process.env,
+      WHITE_HOST: cfg.host,
+      WHITE_TUNNEL_PORT: String(cfg.port || 8085),
+      WHITE_TUNNEL_TOKEN: cfg.token,
+      WHITE_ACCESS_TOKEN: accessToken,
+    }
+    const spawnWorker = (workerFile, extraEnv) => {
+      const child = spawn(process.execPath, [path.join(__dirname, workerFile)], {
+        env: {
+          ...commonEnv,
+          ...extraEnv,
+          // electron.exe 以纯 node 模式运行 worker (否则 worker 会按 electron 方式启动而异常)
+          ELECTRON_RUN_AS_NODE: '1',
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      child.stdout.on('data', (d) => {
+        const msg = d.toString().trim()
+        if (msg) {
+          console.log(`dshd Red: [${workerFile}] ${msg}`)
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            try { mainWindow.webContents.send('white-tunnel-status', msg) } catch (e) {}
+          }
         }
-      },
+      })
+      child.stderr.on('data', (d) => { const m = d.toString().trim(); if (m) console.log(`dshd Red: [${workerFile}] stderr ${m}`) })
+      child.on('exit', (code) => {
+        console.log(`dshd Red: [${workerFile}] 退出 (${code}), 5 秒后重启`)
+        if (!isQuitting) setTimeout(() => spawnWorker(workerFile, extraEnv), 5000)
+      })
+      return child
+    }
+    // gzip 压缩代理: 监听 3081, 把 DSH 响应 gzip 压缩后返回 (长对话历史 3.5MB → 0.4MB, 隧道传输省 8 倍)
+    // 必须最先启动, 第一信道 worker 转发到它
+    gzipProxyChild = spawnWorker('gzip-proxy-worker.js', { DSH_PORT: String(store.get('port') || 3080), LISTEN_PORT: '3081' })
+    // 第一信道: 隧道 → gzip 代理 3081 → DSH 3080 (响应经 gzip 压缩, 手机长对话才能秒开)
+    whiteTunnelChild = spawnWorker('white-tunnel-worker.js', { WHITE_PEER_ID: peerId, LOCAL_PORT: '3081' })
+    // 第二信道: 文件盒 (peer 固定 dsh-mobbox, 复用 White token; 查本机 DSH API 拿会话 cwd)
+    fileboxChild = spawnWorker('filebox-worker.js', { PEER_ID: 'dsh-mobbox', DSH_API: 'http://127.0.0.1:' + (store.get('port') || 3080) + '/api/' })
+    app.on('before-quit', () => {
+      for (const c of [whiteTunnelChild, fileboxChild, gzipProxyChild]) { if (c) { try { c.kill() } catch (e) {} } }
+      whiteTunnelChild = null
+      fileboxChild = null
+      gzipProxyChild = null
     })
-    app.on('before-quit', () => { if (whiteTunnelInstance) whiteTunnelInstance.stop() })
+    console.log('dshd Red: White 隧道子进程已启动 (gzip 代理 + 第一信道 + 第二信道文件盒)')
   } catch (err) {
     console.log('dshd Red: White 隧道启动失败:', err.message)
   }
