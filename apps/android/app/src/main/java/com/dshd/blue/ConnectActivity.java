@@ -284,21 +284,10 @@ public class ConnectActivity extends Activity {
 
         whiteBtn.setEnabled(false);
         statusText.setText("White 连接 " + peerId + " …");
-        // 透明 TCP 本地代理: 手机 127.0.0.1:fPort → White → 电脑 (DSH 看到 Host: 127.0.0.1, 视为本地)
-        // 监听端口 = fPort（端到端一致），PEER 路由行携带 accessToken 供服务器账号校验
-        LocalProxyServer.startWhite(fHost, fPort, peerId, accessToken, fPort, new LocalProxyServer.ProxyListener() {
-            @Override
-            public void onStarted(int localPort) {
-                android.util.Log.d("DSHMobile", "White 透明 TCP: 127.0.0.1:" + localPort + " → " + fHost + ":" + fPort + " peer=" + peerId + (accessToken != null ? " token=***" : ""));
-                runOnUiThread(() -> openMain("http://127.0.0.1:" + localPort, fHost, fPort, peerId, accessToken));
-            }
-
-            @Override
-            public void onError(String message) {
-                android.util.Log.e("DSHMobile", "White 连接失败: " + message);
-                runOnUiThread(() -> { statusText.setText("White 连接失败: " + message); whiteBtn.setEnabled(true); });
-            }
-        });
+        // 透明 TCP 本地代理由 MinimalProxyActivity 统一负责（它管理第一/第二信道 + 文件盒）
+        // 这里只传参: peerId + White 地址 + token, 由 MinimalProxyActivity 起代理并打开 DSH 界面
+        openMain("http://127.0.0.1:" + fPort, fHost, fPort, peerId, accessToken);
+        finish();
     }
 
     /** White 账号二维码 {"peerId":"dsh-xxx","url":"http://host:port","token":"wt-xxx","white":true} → 填入 White 连接并自动连接 */
@@ -359,13 +348,15 @@ public class ConnectActivity extends Activity {
         startActivity(intent);
     }
 
-    /** 打开 DSH 界面并附带 White 连接参数（供 MainActivity 显示当前连接信息） */
+    /** 打开 DSH 界面并附带 White 连接参数（供 MinimalProxyActivity 显示连接信息 + 文件盒/账号校验） */
     private void openMain(String url, String whiteHost, int whitePort, String peerId, String token) {
-        Intent intent = new Intent(this, MainActivity.class);
+        Intent intent = new Intent(this, MinimalProxyActivity.class);
         intent.putExtra("url", url);
         intent.putExtra("white_host", whiteHost);
         intent.putExtra("white_port", whitePort);
         intent.putExtra("peer_id", peerId);
+        intent.putExtra("target_port", whitePort);
+        intent.putExtra("second_peer_id", "dsh-mobbox");
         if (token != null) intent.putExtra("access_token", token);
         startActivity(intent);
     }
