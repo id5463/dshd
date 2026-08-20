@@ -292,13 +292,6 @@ public class ConnectActivity extends Activity {
         });
     }
 
-    /** 统一连接码：接受 5v3a / 5V3A / dsh-5V3A，内部补全 + 小写归一（不区分大小写） */
-    private static String normalizePeerId(String input) {
-        String s = input.trim().toLowerCase();
-        if (s.startsWith("dsh-")) return s;
-        return "dsh-" + s;
-    }
-
     // ===== 扫码（带运行时权限申请） =====
 
     private void openScanner() {

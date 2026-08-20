@@ -36,5 +36,16 @@
             android:name=".QRScannerActivity"
             android:exported="false" />
 
+        <!-- 最小代理验证程序入口（独立图标） -->
+        <activity
+            android:name=".MinimalProxyActivity"
+            android:exported="true"
+            android:theme="@style/Theme.DSHdBlue">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
     </application>
 </manifest>
