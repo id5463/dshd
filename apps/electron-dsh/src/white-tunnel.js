@@ -36,6 +36,7 @@ function startWhiteTunnel(opts) {
         : `REGISTER ${(opts.peerId || '').toLowerCase()} ${opts.whiteToken}\r\n`;
       sock.write(regLine);
     });
+    sock.on('error', (e) => { log('连接错误: ' + e.message); });
 
     sock.on('data', (chunk) => {
       if (!authed) {
@@ -107,11 +108,11 @@ function startWhiteTunnel(opts) {
       return Buffer.concat([head, payload]);
     }
 
-    sock.on('close', () => {
+    sock.on('close', (hadError) => {
       tunnelSocket = null;
       for (const l of localConns.values()) { try { l.destroy(); } catch (e) {} }
       localConns.clear();
-      log('隧道断开，重连中…');
+      log('隧道断开 (hadError=' + hadError + ')，重连中…');
       scheduleRetry();
     });
     sock.on('error', (e) => {
@@ -133,6 +134,26 @@ function startWhiteTunnel(opts) {
     },
     isConnected() { return !!(tunnelSocket && !tunnelSocket.destroyed); },
   };
+}
+
+// ===== 独立子进程模式 =====
+// Red 主进程用 spawn 拉起本文件时, 从环境变量读取隧道参数直接运行。
+// 独立 node 进程的网络栈与 electron 主进程隔离, 可避开主进程连不上 White 的问题;
+// 生命周期由 Red 管理 (Red 退出时 kill 子进程)。
+if (require.main === module) {
+  const opts = {
+    whiteHost: process.env.WHITE_HOST || '111.229.224.168',
+    whitePort: parseInt(process.env.WHITE_PORT || '8085', 10),
+    whiteToken: process.env.WHITE_TOKEN || 'dshd-white-tun-2026',
+    accessToken: process.env.WHITE_ACCESS_TOKEN || null,
+    peerId: process.env.WHITE_PEER_ID || 'dsh-xp645bz8',
+    localPort: parseInt(process.env.LOCAL_PORT || '3080', 10),
+    onStatus: (m) => console.log(`[WhiteTunnelWorker] ${m}`),
+  };
+  console.log('[WhiteTunnelWorker] 启动: ' + opts.whiteHost + ':' + opts.whitePort + ' peer=' + opts.peerId);
+  startWhiteTunnel(opts);
+  // 保持进程存活
+  setInterval(() => {}, 1000);
 }
 
 module.exports = { startWhiteTunnel };

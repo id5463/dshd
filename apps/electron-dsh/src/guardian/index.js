@@ -500,8 +500,28 @@ function findModelConfig() {
     const b = seg.match(/baseURL:\s*(\S+)/)
     if (b) baseURL = b[1].replace(/["']/g, '')
   }
+  // baseURL 合法性校验: 配置被改坏 (provider 名错/URL 结构坏) 时 baseURL 也是坏的,
+  // 必须识别出来并清空, 让 rescue 回退到 llm 插件的官方端点 (否则救援 agent 自己也连不上模型)
+  if (baseURL && !/^https?:\/\/[^\s"'<>]+$/i.test(baseURL)) baseURL = ''
   const key = findKey()
   return { provId: provId || 'deepseek-official', model, baseURL, key: key ? key.key : null }
+}
+
+/** baseURL 连通性检查: 配置被改坏时 URL 格式仍可能合法但端点不可达 (如 broken-provider-name.studio)。
+ *  用短超时 HEAD/GET 探测, 连不上返回 false —— rescue 据此回退官方端点。 */
+function probeBaseURL(baseURL, timeoutMs) {
+  return new Promise((resolve) => {
+    if (!baseURL) return resolve(false)
+    const url = baseURL.replace(/\/+$/, '') + '/v1/models'
+    const t = setTimeout(() => { req.destroy(); resolve(false) }, timeoutMs || 8000)
+    const req = http.get(url, { timeout: timeoutMs || 8000 }, (res) => {
+      clearTimeout(t)
+      // 2xx/3xx/4xx 都算"可达"(401 也是服务在, key 不对是另一回事); 网络错误/超时才算不可达
+      resolve(res.statusCode > 0)
+      res.resume()
+    })
+    req.on('error', () => { clearTimeout(t); resolve(false) })
+  })
 }
 
 /** 把带引号的命令行字符串解析为 argv (支持路径含空格: "C:\Program Files\..." 整体成一段) */
@@ -623,17 +643,18 @@ async function cmdRescue(opts) {
     emit(opts, lines, json)
     return 1
   }
-  if (!mc.baseURL) {
-    const json = { ok: false, error: '未识别到模型供应商 baseURL (settings.yaml 的 agent-default-model 或 llm-pi-ai.providers)。' }
-    lines.push('  ' + C.red + '❌ ' + json.error + C.reset)
-    emit(opts, lines, json)
-    return 1
+  // baseURL 缺失/损坏时不再硬失败: 回退到 llm 插件的官方端点 (DEEPSEEK_BASE_URL 留空即可),
+  // 保证救援 agent 能启动 —— 这正是"配置被改坏时救生艇还能用"的场景
+  const baseURLFallback = !mc.baseURL
+  if (baseURLFallback) {
+    lines.push('  ' + C.yellow + 'WARN' + C.reset + ' 主 DSH 的 baseURL 缺失或格式损坏, 救援模型将回退官方端点 https://api.deepseek.com')
+    lines.push('  ' + C.dim + '      (修复目标在 settings.yaml: agent-default-model / llm-pi-ai.providers 的 baseURL)' + C.reset)
   }
 
   // 2. 独立 dsh CLI
   const cli = resolveDshCli()
   lines.push('  运行时   : ' + cli.note + ' (' + cli.argv.join(' ') + ')')
-  lines.push('  模型     : ' + mc.model + ' @ ' + mc.baseURL + ' (key ' + maskKey(mc.key) + ')')
+  lines.push('  模型     : ' + mc.model + ' @ ' + (mc.baseURL || '(官方端点回退)') + ' (key ' + maskKey(mc.key) + ')')
 
   // 3. 隔离实例 (独立 DSH_HOME + green profile + 独立会话目录)
   const inst = materializeRescueInstance()
@@ -656,10 +677,11 @@ async function cmdRescue(opts) {
     DSH_CWD: dshHome(),
     DSH_MODEL: mc.model,
     DEEPSEEK_API_KEY: mc.key,
-    DEEPSEEK_BASE_URL: mc.baseURL,
     DSH_SYSTEM_PROMPT: systemPrompt,
     DSH_CONTEXT_WINDOW: '1000000',
   }
+  // baseURL 合法才注入; 空则让 llm 插件回退官方端点 (配置损坏时救生艇仍可用)
+  if (mc.baseURL) env.DEEPSEEK_BASE_URL = mc.baseURL
   lines.push('  隔离实例 : ' + inst.home)
   lines.push('  → 启动救援 agent (极简模式: shell + 文件编辑, 与主 DSH 完全隔离)…')
   if (!opts.json) console.log(lines.join('\n'))
