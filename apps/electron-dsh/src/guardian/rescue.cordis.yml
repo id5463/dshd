@@ -81,22 +81,14 @@
       config:
         cwd: !!js process.env.DSH_CWD ?? process.cwd()
 
-    - id: agent-spine
-      name: '@deepseek-ai/dsh-agent-spine-demo'
+    # 一次性任务的 agent 编排: 极简方式 (对齐 DSH 官方 minimal preset) —
+    # persona 完整注入 (complete: true), 不依赖任何 agent-spine 包
+    - id: persona
+      name: '@deepseek-ai/dsh-persona'
       config:
-        agents:
-          - id: main
-            provider: deepseek-official
-            model: !!js process.env.DSH_MODEL ?? 'deepseek-v4-flash'
-            cwd: !!js process.env.DSH_CWD ?? process.cwd()
-        includeHarnessIdentity: false
+        text: !!js process.env.DSH_SYSTEM_PROMPT ?? 'You are a helpful software engineer assistant.'
+        complete: true
         includeRuntimeContext: false
-        persona: !!js process.env.DSH_SYSTEM_PROMPT ?? 'You are a helpful software engineer assistant.'
-        workspaceContext: false
-        skills:
-          enabled: false
-        toolBash: false
-        toolJobs: false
 
     - id: str-replace-editor
       name: '@deepseek-ai/dsh-tool-str-replace-editor'
