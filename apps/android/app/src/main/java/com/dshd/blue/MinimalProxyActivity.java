@@ -35,11 +35,20 @@ import java.util.Locale;
  */
 public class MinimalProxyActivity extends Activity {
 
-    private static final String WHITE_HOST = "111.229.224.168";
-    private static final int WHITE_PORT = 3209;      // White 公网测试口 (不以 80 结尾)
-    private static final int TARGET_PORT = 3080;     // 电脑端 DSH 端口, 手机监听同端口端到端一致
-    private static final String PEER_ID = "dsh-mob3080"; // 第一信道: 电脑端 DSH 隧道
-    private static final String SECOND_PEER_ID = "dsh-mobbox"; // 第二信道: 文件盒
+    // 默认连接参数: Intent extras (white_host/white_port/peer_id/access_token/target_port/second_peer_id) 未提供时兜底
+    private static final String DEFAULT_WHITE_HOST = "111.229.224.168";
+    private static final int DEFAULT_WHITE_PORT = 3209;      // White 公网测试口 (不以 80 结尾)
+    private static final int DEFAULT_TARGET_PORT = 3080;     // 电脑端 DSH 端口, 手机监听同端口端到端一致
+    private static final String DEFAULT_PEER_ID = "dsh-mob3080"; // 第一信道: 电脑端 DSH 隧道
+    private static final String DEFAULT_SECOND_PEER_ID = "dsh-mobbox"; // 第二信道: 文件盒
+
+    // 实际连接参数: 从 Intent extras 读取, 缺省用上面默认值
+    private String whiteHost;
+    private int whitePort;
+    private int targetPort;
+    private String peerId;
+    private String secondPeerId;
+    private String accessToken; // 可空: White 入口令牌
 
     private static final int REQ_PICK_FILE = 1001;
 
@@ -53,12 +62,27 @@ public class MinimalProxyActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        // ===== 从 Intent extras 读取连接参数, 缺省用默认值兜底 (保留原有行为) =====
+        Intent it = getIntent();
+        String host = it.getStringExtra("white_host");
+        whiteHost = (host != null && !host.trim().isEmpty()) ? host : DEFAULT_WHITE_HOST;
+        int wp = it.getIntExtra("white_port", DEFAULT_WHITE_PORT);
+        whitePort = wp > 0 ? wp : DEFAULT_WHITE_PORT;
+        String pid = it.getStringExtra("peer_id");
+        peerId = (pid != null && !pid.trim().isEmpty()) ? pid : DEFAULT_PEER_ID;
+        String tok = it.getStringExtra("access_token");
+        accessToken = (tok != null && !tok.isEmpty()) ? tok : null;
+        int tp = it.getIntExtra("target_port", DEFAULT_TARGET_PORT);
+        targetPort = tp > 0 ? tp : DEFAULT_TARGET_PORT;
+        String spid = it.getStringExtra("second_peer_id");
+        secondPeerId = (spid != null && !spid.trim().isEmpty()) ? spid : DEFAULT_SECOND_PEER_ID;
+
         // ===== 布局: 顶部状态条 + WebView + 底部工具条 =====
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
 
         statusText = new TextView(this);
-        statusText.setText("第二信道: 连接中…");
+        statusText.setText("连接 White:" + whiteHost + ":" + whitePort + " peer=" + peerId);
         statusText.setTextSize(13);
         statusText.setPadding(16, 8, 16, 8);
         root.addView(statusText, new LinearLayout.LayoutParams(-1, -2));
@@ -94,11 +118,11 @@ public class MinimalProxyActivity extends Activity {
 
         setContentView(root);
 
-        // ===== 第一信道: 透明 TCP → White → 电脑 DSH =====
-        LocalProxyServer.startWhite(WHITE_HOST, WHITE_PORT, PEER_ID, TARGET_PORT, new LocalProxyServer.ProxyListener() {
+        // ===== 第一信道: 透明 TCP → White → 电脑 DSH (带 accessToken) =====
+        LocalProxyServer.startWhite(whiteHost, whitePort, peerId, accessToken, targetPort, new LocalProxyServer.ProxyListener() {
             @Override
             public void onStarted(int localPort) {
-                android.util.Log.d("MinimalProxy", "本地代理启动 127.0.0.1:" + localPort + " → " + WHITE_HOST + ":" + WHITE_PORT + " peer=" + PEER_ID);
+                android.util.Log.d("MinimalProxy", "本地代理启动 127.0.0.1:" + localPort + " → " + whiteHost + ":" + whitePort + " peer=" + peerId);
                 runOnUiThread(() -> webView.loadUrl("http://127.0.0.1:" + localPort));
             }
 
@@ -110,7 +134,7 @@ public class MinimalProxyActivity extends Activity {
         });
 
         // ===== 第二信道: 文件盒 =====
-        secondChannel = new SecondChannelClient(WHITE_HOST, WHITE_PORT, SECOND_PEER_ID, new SecondChannelClient.Listener() {
+        secondChannel = new SecondChannelClient(whiteHost, whitePort, secondPeerId, accessToken, new SecondChannelClient.Listener() {
             @Override
             public void onConnected() {
                 runOnUiThread(() -> {
@@ -242,22 +266,58 @@ public class MinimalProxyActivity extends Activity {
         }
     }
 
-    /** 保存 agent 下发的文件到手机下载目录 */
+    /** 保存 agent 下发的文件到手机公共"下载"目录 (文件管理器可见) */
     private void saveReceivedFile(org.json.JSONObject msg) {
         try {
             String name = msg.optString("name", "file_" + System.currentTimeMillis());
             byte[] data = android.util.Base64.decode(msg.optString("data", ""), android.util.Base64.DEFAULT);
-            File dir = getExternalFilesDir(null);
-            if (dir == null) dir = getFilesDir();
-            File out = new File(dir, name);
-            FileOutputStream fos = new FileOutputStream(out);
-            fos.write(data);
-            fos.close();
-            appendReceive("已保存到手机: " + out.getAbsolutePath() + " (" + data.length + "B)");
-            runOnUiThread(() -> Toast.makeText(this, "已下载: " + name + " → " + out.getAbsolutePath(), Toast.LENGTH_LONG).show());
+            String savedPath;
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                // Android 10+: 用 MediaStore 写公共 Downloads, 无需权限, 文件管理器可见
+                android.content.ContentValues cv = new android.content.ContentValues();
+                cv.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
+                cv.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, guessMime(name));
+                cv.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+                        android.os.Environment.DIRECTORY_DOWNLOADS + "/dshd");
+                android.net.Uri uri = getContentResolver().insert(
+                        android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                if (uri == null) throw new Exception("MediaStore insert 返回 null");
+                java.io.OutputStream os = getContentResolver().openOutputStream(uri);
+                if (os == null) throw new Exception("无法打开输出流");
+                os.write(data);
+                os.close();
+                savedPath = "下载/dshd/" + name;
+            } else {
+                // Android 9 及以下: 直接写公共 Downloads 目录 (需要 WRITE_EXTERNAL_STORAGE 权限)
+                File dir = new File(android.os.Environment.getExternalStoragePublicDirectory(
+                        android.os.Environment.DIRECTORY_DOWNLOADS), "dshd");
+                if (!dir.exists()) dir.mkdirs();
+                File out = new File(dir, name);
+                FileOutputStream fos = new FileOutputStream(out);
+                fos.write(data);
+                fos.close();
+                savedPath = out.getAbsolutePath();
+            }
+            appendReceive("已保存到手机: " + savedPath + " (" + data.length + "B)");
+            runOnUiThread(() -> Toast.makeText(this, "已下载: " + name + " → " + savedPath, Toast.LENGTH_LONG).show());
         } catch (Exception e) {
             runOnUiThread(() -> Toast.makeText(this, "保存失败: " + e.getMessage(), Toast.LENGTH_LONG).show());
         }
+    }
+
+    /** 根据扩展名猜 MIME (下载目录显示图标用) */
+    private static String guessMime(String name) {
+        String n = name.toLowerCase();
+        if (n.endsWith(".png")) return "image/png";
+        if (n.endsWith(".jpg") || n.endsWith(".jpeg")) return "image/jpeg";
+        if (n.endsWith(".gif")) return "image/gif";
+        if (n.endsWith(".txt")) return "text/plain";
+        if (n.endsWith(".md")) return "text/markdown";
+        if (n.endsWith(".pdf")) return "application/pdf";
+        if (n.endsWith(".zip")) return "application/zip";
+        if (n.endsWith(".json")) return "application/json";
+        if (n.endsWith(".html") || n.endsWith(".htm")) return "text/html";
+        return "application/octet-stream";
     }
 
     /** 选择手机文件并上传到当前会话 .filebox/ */
@@ -369,8 +429,9 @@ public class MinimalProxyActivity extends Activity {
     }
 
     private void showChannelStatus() {
-        String status = "第一信道: White:" + WHITE_PORT + " peer=" + PEER_ID + " → 电脑 :" + TARGET_PORT + "\n"
-                + "第二信道: peer=" + SECOND_PEER_ID + "\n"
+        String status = "第一信道: White:" + whiteHost + ":" + whitePort + " peer=" + peerId + " → 电脑 :" + targetPort + "\n"
+                + "第二信道: peer=" + secondPeerId + "\n"
+                + "账号校验: " + (accessToken != null ? "已启用账号校验" : "无令牌(旧模式)") + "\n"
                 + "当前会话: " + currentSessionId;
         new AlertDialog.Builder(this).setTitle("信道状态").setMessage(status).setPositiveButton("确定", null).show();
     }

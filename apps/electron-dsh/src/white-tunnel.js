@@ -30,7 +30,11 @@ function startWhiteTunnel(opts) {
 
     sock.on('connect', () => {
       log('已连接，注册 red');
-      sock.write(`REGISTER ${(opts.peerId || '').toLowerCase()} ${opts.whiteToken}\r\n`);
+      // REGISTER <peerId> <cfgToken> [accessToken]: accessToken 是手机 PEER 入口校验用的动态令牌
+      const regLine = opts.accessToken
+        ? `REGISTER ${(opts.peerId || '').toLowerCase()} ${opts.whiteToken} ${opts.accessToken}\r\n`
+        : `REGISTER ${(opts.peerId || '').toLowerCase()} ${opts.whiteToken}\r\n`;
+      sock.write(regLine);
     });
 
     sock.on('data', (chunk) => {

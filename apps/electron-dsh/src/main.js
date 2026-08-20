@@ -11,6 +11,10 @@ const { locales, defaultLocale } = require('./locale.js')
 const { createGate } = require('./lan-gate.js')
 const { startWhiteTunnel } = require('./white-tunnel.js')
 
+// 强制 electron 网络直连 (不走系统代理): White 隧道等 TCP 连接必须直连公网 IP,
+// 系统代理 (如 127.0.0.1:7897) 会拦截/挂起这些连接 (ProxyOverride 未覆盖公网 IP)
+app.commandLine.appendSwitch('no-proxy-server')
+
 // 社区功能集成 (MIT): dsh-Remote 网关 (Blank-not-black/dsh-Remote)
 const REMOTE_GATEWAY = path.join(__dirname, 'gateway', 'gateway.js')
 // 自动更新来源: 本产品公开仓库

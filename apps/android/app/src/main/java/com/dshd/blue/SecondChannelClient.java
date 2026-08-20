@@ -36,6 +36,7 @@ public class SecondChannelClient {
     private final String whiteHost;
     private final int whitePort;
     private final String peerId;
+    private final String accessToken;
     private final Listener listener;
 
     private Socket socket;
@@ -47,9 +48,14 @@ public class SecondChannelClient {
     private int rpcSeq = 0;
 
     public SecondChannelClient(String whiteHost, int whitePort, String peerId, Listener listener) {
+        this(whiteHost, whitePort, peerId, null, listener);
+    }
+
+    public SecondChannelClient(String whiteHost, int whitePort, String peerId, String accessToken, Listener listener) {
         this.whiteHost = whiteHost;
         this.whitePort = whitePort;
         this.peerId = peerId;
+        this.accessToken = accessToken;
         this.listener = listener;
     }
 
@@ -86,8 +92,11 @@ public class SecondChannelClient {
         s.connect(new InetSocketAddress(whiteHost, whitePort), 8000);
         socket = s;
         out = s.getOutputStream();
-        // 发送 PEER 路由行
-        out.write(("PEER " + peerId + "\r\n").getBytes("UTF-8"));
+        // 发送 PEER 路由行 (带 accessToken 时 "PEER <peerId> <token>\r\n", 服务器账号校验)
+        String peerLine = (accessToken != null && !accessToken.isEmpty())
+                ? "PEER " + peerId + " " + accessToken + "\r\n"
+                : "PEER " + peerId + "\r\n";
+        out.write(peerLine.getBytes("UTF-8"));
         out.flush();
         handler.post(() -> { if (listener != null) listener.onConnected(); });
         Log.d(TAG, "第二信道已连接 " + whiteHost + ":" + whitePort + " peer=" + peerId);

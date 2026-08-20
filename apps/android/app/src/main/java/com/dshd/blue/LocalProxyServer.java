@@ -34,22 +34,27 @@ public class LocalProxyServer {
 
     /** 启动局域网模式代理: 监听端口 = 目标端口 (端到端一致) */
     public static LocalProxyServer startLan(String targetHost, int targetPort, ProxyListener listener) {
-        return start(new Config(targetHost, targetPort, targetPort, null, null), listener);
+        return start(new Config(targetHost, targetPort, targetPort, null, null, null), listener);
     }
 
     /** 启动 White 隧道代理: 透明 TCP + 先发 PEER 路由行。监听端口默认 3080 (正式 DSH 端口) */
     public static LocalProxyServer startWhite(String targetHost, int targetPort, String peerId, ProxyListener listener) {
-        return start(new Config(targetHost, targetPort, DEFAULT_LISTEN_PORT, null, peerId), listener);
+        return startWhite(targetHost, targetPort, peerId, null, DEFAULT_LISTEN_PORT, listener);
     }
 
     /** 启动 White 隧道代理, 显式指定本地监听端口 (测试场景: 监听端口 = 电脑目标端口, 端到端一致) */
     public static LocalProxyServer startWhite(String targetHost, int targetPort, String peerId, int listenPort, ProxyListener listener) {
-        return start(new Config(targetHost, targetPort, listenPort, null, peerId), listener);
+        return startWhite(targetHost, targetPort, peerId, null, listenPort, listener);
+    }
+
+    /** 启动 White 隧道代理, 带账号令牌: PEER 行携带 accessToken (服务器账号校验), 显式指定本地监听端口 */
+    public static LocalProxyServer startWhite(String targetHost, int targetPort, String peerId, String accessToken, int listenPort, ProxyListener listener) {
+        return start(new Config(targetHost, targetPort, listenPort, null, peerId, accessToken), listener);
     }
 
     /** 启动远程模式代理（经 P2P 桥接） */
     public static LocalProxyServer startRemote(P2PBridgeManager bridge, ProxyListener listener) {
-        return start(new Config(null, 0, DEFAULT_LISTEN_PORT, bridge, null), listener);
+        return start(new Config(null, 0, DEFAULT_LISTEN_PORT, bridge, null, null), listener);
     }
 
     private static LocalProxyServer start(Config config, ProxyListener listener) {
@@ -73,12 +78,14 @@ public class LocalProxyServer {
         final int listenPort; // 本地监听端口, 默认 = 目标端口 (透明隧道端到端一致)
         final P2PBridgeManager bridge;
         final String routePeerId; // White 隧道路由: 连接后先发 "PEER <id>\r\n"
-        Config(String targetHost, int targetPort, int listenPort, P2PBridgeManager bridge, String routePeerId) {
+        final String accessToken; // White 账号令牌: 非空时 PEER 行携带 "<id> <token>", 服务器账号校验
+        Config(String targetHost, int targetPort, int listenPort, P2PBridgeManager bridge, String routePeerId, String accessToken) {
             this.targetHost = targetHost;
             this.targetPort = targetPort;
             this.listenPort = listenPort;
             this.bridge = bridge;
             this.routePeerId = routePeerId;
+            this.accessToken = accessToken;
         }
     }
 
@@ -141,9 +148,12 @@ public class LocalProxyServer {
             upstream = new Socket();
             upstream.setTcpNoDelay(true);
             upstream.connect(new InetSocketAddress(config.targetHost, config.targetPort), 5000);
-            // White 隧道模式: 先发路由行 "PEER <peerId>\r\n", 之后字节流透传
+            // White 隧道模式: 先发路由行 "PEER <peerId>\r\n" (带 accessToken 时 "PEER <peerId> <token>\r\n"), 之后字节流透传
             if (config.routePeerId != null) {
-                upstream.getOutputStream().write(("PEER " + config.routePeerId + "\r\n").getBytes("UTF-8"));
+                String peerLine = (config.accessToken != null && !config.accessToken.isEmpty())
+                        ? "PEER " + config.routePeerId + " " + config.accessToken + "\r\n"
+                        : "PEER " + config.routePeerId + "\r\n";
+                upstream.getOutputStream().write(peerLine.getBytes("UTF-8"));
                 upstream.getOutputStream().flush();
             }
             Log.d(TAG, "连接成功 -> " + config.targetHost + ":" + config.targetPort + (config.routePeerId != null ? " peer=" + config.routePeerId : ""));

@@ -22,6 +22,7 @@ public class ConnectActivity extends Activity {
     private SharedPreferences prefs;
     private P2PBridgeManager bridgeManager;
     private MDNSDiscover mdnsDiscover;
+    private String whiteAccessToken; // White 账号扫码得到的访问令牌（无则 null，connectWhite 传入）
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -46,7 +47,7 @@ public class ConnectActivity extends Activity {
         codeInput.setText(prefs.getString("last_code", ""));
         hostInput.setText(prefs.getString("host", "192.168.0.112"));
         portInput.setText(String.valueOf(prefs.getInt("port", 3080)));
-        whiteHostInput.setText(prefs.getString("white_host", "http://111.229.224.168:3080"));
+        whiteHostInput.setText(prefs.getString("white_host", "http://111.229.224.168:3209"));
         whiteCodeInput.setText(prefs.getString("white_code", ""));
 
         remoteBtn.setOnClickListener(v -> connectRemote());
@@ -253,6 +254,20 @@ public class ConnectActivity extends Activity {
 
     // ===== White 远程连接（透明 TCP 隧道，DSH 视为本地） =====
 
+    /** 解析 White 地址 → {host, port}（去掉 http(s):// 前缀，host:port 拆分；无端口默认 3080） */
+    private static String[] parseHostPort(String input) {
+        String h = input.trim();
+        if (h.startsWith("http://")) h = h.substring(7);
+        if (h.startsWith("https://")) h = h.substring(8);
+        String targetHost = h.split("/")[0];
+        int targetPort = 3080;
+        try {
+            int colon = targetHost.lastIndexOf(':');
+            if (colon != -1) { targetPort = Integer.parseInt(targetHost.substring(colon + 1)); targetHost = targetHost.substring(0, colon); }
+        } catch (Exception ignored) {}
+        return new String[]{targetHost, String.valueOf(targetPort)};
+    }
+
     private void connectWhite() {
         String host = whiteHostInput.getText().toString().trim();
         String code = whiteCodeInput.getText().toString().trim();
@@ -262,26 +277,20 @@ public class ConnectActivity extends Activity {
         prefs.edit().putString("white_host", host).putString("white_code", code).apply();
 
         // 解析 White 地址 → host:port（透明 TCP 转发目标）
-        String h = host;
-        if (h.startsWith("http://")) h = h.substring(7);
-        if (h.startsWith("https://")) h = h.substring(8);
-        String targetHost = h.split("/")[0];
-        int targetPort = 3080;
-        try {
-            int colon = targetHost.lastIndexOf(':');
-            if (colon != -1) { targetPort = Integer.parseInt(targetHost.substring(colon + 1)); targetHost = targetHost.substring(0, colon); }
-        } catch (Exception ignored) {}
-        final String fHost = targetHost;
-        final int fPort = targetPort;
+        String[] hp = parseHostPort(host);
+        final String fHost = hp[0];
+        final int fPort = Integer.parseInt(hp[1]);
+        final String accessToken = whiteAccessToken; // 扫码得到的账号令牌，无则 null
 
         whiteBtn.setEnabled(false);
         statusText.setText("White 连接 " + peerId + " …");
-        // 透明 TCP 本地代理: 手机 127.0.0.1:3080 → White → 电脑 (DSH 看到 Host: 127.0.0.1, 视为本地)
-        LocalProxyServer.startWhite(fHost, fPort, peerId, new LocalProxyServer.ProxyListener() {
+        // 透明 TCP 本地代理: 手机 127.0.0.1:fPort → White → 电脑 (DSH 看到 Host: 127.0.0.1, 视为本地)
+        // 监听端口 = fPort（端到端一致），PEER 路由行携带 accessToken 供服务器账号校验
+        LocalProxyServer.startWhite(fHost, fPort, peerId, accessToken, fPort, new LocalProxyServer.ProxyListener() {
             @Override
             public void onStarted(int localPort) {
-                android.util.Log.d("DSHMobile", "White 透明 TCP: 127.0.0.1:" + localPort + " → " + fHost + ":" + fPort + " peer=" + peerId);
-                runOnUiThread(() -> openMain("http://127.0.0.1:" + localPort));
+                android.util.Log.d("DSHMobile", "White 透明 TCP: 127.0.0.1:" + localPort + " → " + fHost + ":" + fPort + " peer=" + peerId + (accessToken != null ? " token=***" : ""));
+                runOnUiThread(() -> openMain("http://127.0.0.1:" + localPort, fHost, fPort, peerId, accessToken));
             }
 
             @Override
@@ -290,6 +299,26 @@ public class ConnectActivity extends Activity {
                 runOnUiThread(() -> { statusText.setText("White 连接失败: " + message); whiteBtn.setEnabled(true); });
             }
         });
+    }
+
+    /** White 账号二维码 {"peerId":"dsh-xxx","url":"http://host:port","token":"wt-xxx","white":true} → 填入 White 连接并自动连接 */
+    private void applyWhiteQr(org.json.JSONObject json) {
+        String peerId = json.optString("peerId", "").trim();
+        String url = json.optString("url", "").trim();
+        String token = json.optString("token", "").trim();
+        if (peerId.isEmpty() && url.isEmpty()) {
+            statusText.setText("White 二维码缺少 peerId/url");
+            return;
+        }
+        if (!peerId.isEmpty()) whiteCodeInput.setText(peerId); // 保留大小写，connectWhite 时归一
+        if (!url.isEmpty()) {
+            String[] hp = parseHostPort(url);
+            whiteHostInput.setText(hp[0] + ":" + hp[1]);
+        }
+        whiteAccessToken = token.isEmpty() ? null : token;
+        if (!token.isEmpty()) saveToken(token);
+        statusText.setText("White 扫码成功，自动连接: " + (peerId.isEmpty() ? "?" : peerId) + " @ " + (url.isEmpty() ? "?" : url));
+        connectWhite();
     }
 
     // ===== 扫码（带运行时权限申请） =====
@@ -330,6 +359,17 @@ public class ConnectActivity extends Activity {
         startActivity(intent);
     }
 
+    /** 打开 DSH 界面并附带 White 连接参数（供 MainActivity 显示当前连接信息） */
+    private void openMain(String url, String whiteHost, int whitePort, String peerId, String token) {
+        Intent intent = new Intent(this, MainActivity.class);
+        intent.putExtra("url", url);
+        intent.putExtra("white_host", whiteHost);
+        intent.putExtra("white_port", whitePort);
+        intent.putExtra("peer_id", peerId);
+        if (token != null) intent.putExtra("access_token", token);
+        startActivity(intent);
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -357,6 +397,11 @@ public class ConnectActivity extends Activity {
                 } else if (result.contains("peerId") || result.contains("dsh")) {
                     try {
                         org.json.JSONObject json = new org.json.JSONObject(result);
+                        if (json.optBoolean("white", false)) {
+                            // White 账号二维码: 解析 peerId/url/token 填入 White 连接并自动连接
+                            applyWhiteQr(json);
+                            return;
+                        }
                         String peerId = json.optString("peerId", "");
                         String lanUrl = json.optString("url", "");
                         String token = json.optString("token", "");
