@@ -29,7 +29,11 @@ const server = http.createServer((req, res) => {
     const isUpgrade = (req.headers.connection || '').toLowerCase().includes('upgrade')
       || (req.headers.upgrade !== undefined);
     const acceptsGzip = (req.headers['accept-encoding'] || '').includes('gzip');
+    // 只压缩 API 响应 (大 JSON, 长对话历史等); 静态资源 (JS/CSS/HTML) 直通 —
+    // 静态资源并发加载时 gzip 流式压缩会偶发 chunked 不完整 (ERR_INCOMPLETE_CHUNKED_ENCODING)
+    const isApi = req.url.startsWith('/api/');
     const skipCompress = isUpgrade
+      || !isApi
       || req.method === 'HEAD'
       || proxyRes.statusCode === 204
       || proxyRes.statusCode === 304;
@@ -78,12 +82,15 @@ server.on('upgrade', (req, socket, head) => {
     headers: req.headers,
   });
   proxyReq.on('upgrade', (res, proxySocket, proxyHead) => {
-    // 上游 101 已确认: 把升级响应头写回客户端, 剩余字节互转, 然后双向桥接
-    const key = req.headers['sec-websocket-key'] || '';
-    socket.write('HTTP/1.1 101 Switching Protocols\r\n' +
-      'Upgrade: websocket\r\n' +
-      'Connection: Upgrade\r\n' +
-      'Sec-WebSocket-Accept: ' + computeAccept(key) + '\r\n\r\n');
+    // 原样转发上游的完整 101 响应头 (自己重造会丢头, 导致手机 WS 握手不完整而超时)
+    const statusLine = 'HTTP/1.1 ' + res.statusCode + ' ' + res.statusMessage + '\r\n';
+    let headerText = statusLine;
+    for (const [k, v] of Object.entries(res.headers)) {
+      if (Array.isArray(v)) { for (const vv of v) headerText += k + ': ' + vv + '\r\n' }
+      else headerText += k + ': ' + v + '\r\n'
+    }
+    headerText += '\r\n';
+    socket.write(headerText);
     if (proxyHead && proxyHead.length) socket.write(proxyHead);
     if (head && head.length) proxySocket.write(head);
     proxySocket.pipe(socket);

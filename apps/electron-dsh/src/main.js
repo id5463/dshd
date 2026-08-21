@@ -481,7 +481,7 @@ function startWhiteTunnelIfConfigured() {
     // gzip 压缩代理: 监听 3081, 把 DSH 响应 gzip 压缩后返回 (长对话历史 3.5MB → 0.4MB, 隧道传输省 8 倍)
     // 必须最先启动, 第一信道 worker 转发到它
     gzipProxyChild = spawnWorker('gzip-proxy-worker.js', { DSH_PORT: String(store.get('port') || 3080), LISTEN_PORT: '3081' })
-    // 第一信道: 隧道 → gzip 代理 3081 → DSH 3080 (响应经 gzip 压缩, 手机长对话才能秒开)
+    // 第一信道: 隧道 → gzip 代理 3081 (长对话历史压缩 ~8 倍; White 端 CLOSE 已改 end() 优雅关闭, 不再截断)
     whiteTunnelChild = spawnWorker('white-tunnel-worker.js', { WHITE_PEER_ID: peerId, LOCAL_PORT: '3081' })
     // 第二信道: 文件盒 (peer 固定 dsh-mobbox, 复用 White token; 查本机 DSH API 拿会话 cwd)
     fileboxChild = spawnWorker('filebox-worker.js', { PEER_ID: 'dsh-mobbox', DSH_API: 'http://127.0.0.1:' + (store.get('port') || 3080) + '/api/' })
