@@ -25,6 +25,9 @@ sock.setNoDelay(true);
 let authed = false;
 let authBuf = Buffer.alloc(0);
 let frameBuf = Buffer.alloc(0);
+let dataLastRx = Date.now(); // 数据信道保活: 收到任何帧/PONG 都更新
+const PING_INTERVAL = 10 * 1000;  // 每 10s 发 type4 PING
+const STALE_TIMEOUT = 35 * 1000;  // 35s 无任何数据 → 判定半死, 强制重连
 const clients = new Map(); // connId -> { send(msg) }
 
 function log(m) { console.log(`[filebox] ${new Date().toISOString()} ${m}`) }
@@ -68,6 +71,7 @@ sock.on('data', (chunk) => {
 });
 
 function processFrames(chunk) {
+  dataLastRx = Date.now();
   frameBuf = Buffer.concat([frameBuf, chunk]);
   while (frameBuf.length >= 8) {
     const len = frameBuf.readUInt32BE(0);
@@ -81,6 +85,10 @@ function processFrames(chunk) {
 }
 
 function handleFrame(connId, type, payload) {
+  if (type === 5) { // 数据信道 PONG (保活确认)
+    dataLastRx = Date.now();
+    return;
+  }
   if (type === 1) { // OPEN
     const c = { buf: Buffer.alloc(0), alive: true };
     clients.set(connId, c);
@@ -284,8 +292,19 @@ setInterval(async () => {
 }, 15000);
 refreshSessions().catch(e => log('初始会话同步失败: ' + e.message));
 
-sock.on('close', () => { log('断开, 5s 后重连'); setTimeout(() => { authed = false; authBuf = Buffer.alloc(0); connect(); }, 5000); });
+sock.on('close', () => { log('断开, 5s 后重连'); setTimeout(() => { authed = false; authBuf = Buffer.alloc(0); frameBuf = Buffer.alloc(0); connect(); }, 5000); });
 sock.on('error', (e) => log('错误: ' + e.message));
+
+// 数据信道保活: 每 10s 发 type4 PING; 35s 无任何数据 → 判定半死 (如静默断网), 销毁 socket 触发重连
+setInterval(() => {
+  if (!authed) return;
+  if (Date.now() - dataLastRx > STALE_TIMEOUT) {
+    log(`第二信道 ${STALE_TIMEOUT / 1000}s 无数据, 判定半死, 强制重连`);
+    try { sock.destroy(); } catch (e) {}
+    return;
+  }
+  try { sock.write(frame(4, 0, Buffer.alloc(0))); } catch (e) {}
+}, PING_INTERVAL);
 
 // 父进程 (Red) 退出时自动退出, 防止孤儿 worker 残留 (孤儿会互相踢 peerId 导致断开循环)
 const PARENT_PID = parseInt(process.env.DSH_PARENT_PID || '0', 10)
