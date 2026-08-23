@@ -27,7 +27,7 @@ foreach ($resDir in $resDirs) {
     $files = Get-ChildItem $resDir.FullName -File -Recurse -Filter "*.xml"
     foreach ($file in $files) {
         $relPath = $file.FullName.Substring($AppSrc.Length + 1)
-        $outFile = "$OutputDir\obj\" + $relPath -replace '\\', '.' + ".flat"
+        $outFile = "$OutputDir\obj\" + ($relPath -replace '\\', '.') + ".flat"
         $outDir = Split-Path $outFile -Parent
         New-Item -ItemType Directory -Force -Path $outDir | Out-Null
         & "$BuildTools\aapt2.exe" compile -o "$OutputDir\obj\resources.zip" "$($file.FullName)" 2>&1

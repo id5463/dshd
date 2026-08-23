@@ -11,6 +11,7 @@ import android.view.View;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.util.Log;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -57,6 +58,8 @@ public class MinimalProxyActivity extends Activity {
     private TextView statusText;
     private String currentSessionId = null; // HTML 识别出的当前会话
     private final StringBuilder receiveLog = new StringBuilder();
+    private HeartbeatClient heartbeat; // 第三信道: 心跳 + token
+    private boolean heartbeatRebuilding = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -88,7 +91,20 @@ public class MinimalProxyActivity extends Activity {
         root.addView(statusText, new LinearLayout.LayoutParams(-1, -2));
 
         webView = new WebView(this);
-        webView.setWebViewClient(new WebViewClient());
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageStarted(android.webkit.WebView view, String url, android.graphics.Bitmap favicon) {
+                android.util.Log.d("WV", "页面开始: " + url);
+            }
+            @Override
+            public void onPageFinished(android.webkit.WebView view, String url) {
+                android.util.Log.d("WV", "页面完成: " + url);
+            }
+            @Override
+            public void onReceivedError(android.webkit.WebView view, android.webkit.WebResourceRequest request, android.webkit.WebResourceError error) {
+                android.util.Log.e("WV", "加载错误: " + request.getUrl() + " code=" + error.getErrorCode() + " " + error.getDescription());
+            }
+        });
         WebSettings s = webView.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -118,6 +134,9 @@ public class MinimalProxyActivity extends Activity {
 
         setContentView(root);
 
+        // ===== 第三信道: 心跳 + token 验证 (独立于数据信道, 保活 + 假死自愈) =====
+        startHeartbeat();
+
         // ===== 第一信道: 透明 TCP → White → 电脑 DSH (带 accessToken) =====
         LocalProxyServer.startWhite(whiteHost, whitePort, peerId, accessToken, targetPort, new LocalProxyServer.ProxyListener() {
             @Override
@@ -133,8 +152,8 @@ public class MinimalProxyActivity extends Activity {
             }
         });
 
-        // ===== 第二信道: 文件盒 =====
-        secondChannel = new SecondChannelClient(whiteHost, whitePort, secondPeerId, accessToken, new SecondChannelClient.Listener() {
+        // ===== 第二信道: 文件盒 (独立端口 3210) =====
+        secondChannel = new SecondChannelClient(whiteHost, 3210, secondPeerId, accessToken, new SecondChannelClient.Listener() {
             @Override
             public void onConnected() {
                 runOnUiThread(() -> {
@@ -436,9 +455,41 @@ public class MinimalProxyActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("信道状态").setMessage(status).setPositiveButton("确定", null).show();
     }
 
+    // ===== 第三信道: 心跳启动 + 假死自愈 =====
+    private void startHeartbeat() {
+        // 防重入: 同一时刻只允许一个心跳实例 (异常/重建竞态会造成多实例互踢)
+        if (heartbeat != null) {
+            heartbeat.stop();
+            heartbeat = null;
+        }
+        heartbeat = new HeartbeatClient(whiteHost, 3211, peerId, accessToken, new HeartbeatClient.Listener() {
+            @Override
+            public void onRegistered() {
+                runOnUiThread(() -> statusText.setText("第三信道: 心跳保活中"));
+            }
+
+            @Override
+            public void onDead(String reason) {
+                if (heartbeatRebuilding) return;
+                heartbeatRebuilding = true;
+                Log.e("MinimalProxy", "第三信道假死: " + reason + ", 只重建心跳 (不动第一信道)");
+                // 三端口后信道独立: 心跳断开不杀第一信道 (否则正在转发的数据被 stopActive 打断 → 白屏)
+                runOnUiThread(() -> {
+                    statusText.setText("心跳断开(" + reason + "), 5s 后重建心跳...");
+                    new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                        heartbeatRebuilding = false;
+                        startHeartbeat(); // 只重建第三信道
+                    }, 5000);
+                });
+            }
+        });
+        heartbeat.start();
+    }
+
     @Override
     protected void onDestroy() {
         LocalProxyServer.stopActive();
+        if (heartbeat != null) heartbeat.stop();
         if (secondChannel != null) secondChannel.stop();
         if (webView != null) webView.destroy();
         super.onDestroy();

@@ -62,7 +62,10 @@ Write-Host "  DEX conversion OK" -ForegroundColor Green
 Write-Host "[4/5] Packaging APK..." -ForegroundColor Yellow
 $assetsDir = "$AppSrc\assets"
 if (-not (Test-Path $assetsDir)) { throw "assets dir not found: $assetsDir" }
-& "$BuildTools\aapt.exe" package -f -M $manifest -S $resDir -A $assetsDir -I "$Platform\android.jar" --min-sdk-version 24 --target-sdk-version 33 --version-code 1 --version-name "$(Get-Date -Format '1.0.MMddHHmm')" -F "$OutputDir\obj\app-unsigned.apk" --auto-add-overlay 2>&1
+# version-name 秒级精度 + 实验标记, 保证每次构建版本名肉眼可见不同 (旧版只有分钟精度, 同分钟构建看起来"没变")
+$ver = "exp-" + (Get-Date -Format 'yyyyMMdd-HHmmss')
+Write-Host "  versionName = $ver" -ForegroundColor Cyan
+& "$BuildTools\aapt.exe" package -f -M $manifest -S $resDir -A $assetsDir -I "$Platform\android.jar" --min-sdk-version 24 --target-sdk-version 33 --version-code 1 --version-name "$ver" -F "$OutputDir\obj\app-unsigned.apk" --auto-add-overlay 2>&1
 if ($LASTEXITCODE -ne 0) { throw "aapt package failed" }
 
 # Add classes.dex

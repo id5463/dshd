@@ -10,7 +10,7 @@
  background: #1a1a2e; color: #e0e0e0;
  display: flex; justify-content: center; padding: 24px;
  }.card { background: #16213e; border-radius: 12px; padding: 32px; max-width: 420px; width: 100%; text-align: center; }
- h1 { font-size: 20px; margin-bottom: 8px; color: #fff; }.subtitle { font-size: 13px; color: #a0a0b0; margin-bottom: 24px; }.code-box { background: #0f3460; border-radius: 8px; padding: 16px; margin-bottom: 20px; }.code { font-size: 32px; font-weight: 700; letter-spacing: 4px; color: #dc3545; font-family: monospace; }.hint { font-size: 11px; color: #666; margin-top: 8px; }.qr { margin: 16px auto; width: 200px; height: 200px; background: #fff; border-radius: 8px; padding: 8px; display: flex; align-items: center; justify-content: center; }.qr img { width: 100%; height: 100%; }.lan-info { background: #1a1a2e; border-radius: 6px; padding: 12px; margin-top: 16px; font-size: 12px; }.lan-info dt { color: #dc3545; font-weight: 600; margin-top: 8px; }.lan-info dt:first-child { margin-top: 0; }.lan-info dd { color: #a0a0b0; margin-left: 0; margin-top: 2px; word-break: break-all; }.status { margin-top: 16px; padding: 8px; border-radius: 6px; font-size: 13px; }.status.online { background: #1b5e20; color: #81c784; }.status.offline { background: #b71c1c; color: #ef9a9a; }
+ h1 { font-size: 20px; margin-bottom: 8px; color: #fff; }.subtitle { font-size: 13px; color: #a0a0b0; margin-bottom: 24px; }.code-box { background: #0f3460; border-radius: 8px; padding: 16px; margin-bottom: 20px; }.code { font-size: 16px; font-weight: 600; color: #dc3545; font-family: monospace; word-break: break-all; line-height: 1.7; }.code .tok { color: #81c784; }.hint { font-size: 11px; color: #666; margin-top: 8px; }.qr { margin: 16px auto; width: 200px; height: 200px; background: #fff; border-radius: 8px; padding: 8px; display: flex; align-items: center; justify-content: center; }.qr img { width: 100%; height: 100%; }.lan-info { background: #1a1a2e; border-radius: 6px; padding: 12px; margin-top: 16px; font-size: 12px; }.lan-info dt { color: #dc3545; font-weight: 600; margin-top: 8px; }.lan-info dt:first-child { margin-top: 0; }.lan-info dd { color: #a0a0b0; margin-left: 0; margin-top: 2px; word-break: break-all; }.status { margin-top: 16px; padding: 8px; border-radius: 6px; font-size: 13px; }.status.online { background: #1b5e20; color: #81c784; }.status.offline { background: #b71c1c; color: #ef9a9a; }
 </style>
 </head>
 <body>
@@ -52,8 +52,14 @@
  const fullPeerId = params.get('peerId') || '---'
  // 显示时去掉 "dsh-" 前缀，用户只需记/输随机码
  const shortCode = fullPeerId.replace(/^dsh-/i, '')
- document.getElementById('peerCode').textContent = shortCode
- document.getElementById('peerCode2').textContent = shortCode
+ // 完整连接码 = peerId:token (连接码本身就是完整凭据, 扫码和手输用同一个字符串)
+ const whiteToken = params.get('whiteToken') || ''
+ const fullCode = whiteToken ? shortCode + ':' + whiteToken : shortCode
+ // 主显示: peerId 红色 + token 绿色, 便于用户区分 (仍是一个字符串, 可直接复制/手输)
+ document.getElementById('peerCode').innerHTML = whiteToken
+   ? shortCode + ':<span class="tok">' + whiteToken + '</span>'
+   : shortCode
+ document.getElementById('peerCode2').textContent = fullCode
  const lanUrl = params.get('lanUrl') || '---'
  document.getElementById('lanUrl').textContent = lanUrl
 
@@ -71,7 +77,7 @@
  // 在页面内生成二维码 (携带 White 动态 token, 手机扫码后经公网隧道直连本机)
  const qrContainer = document.getElementById('qrImage')
  const whiteUrl = params.get('whiteUrl') || ''
- const whiteToken = params.get('whiteToken') || ''
+ // whiteToken 已在上面声明 (完整连接码用)
  // 优先用 White 隧道 (新架构): url 指向 White 公网入口, token 是动态访问令牌
  const qrData = whiteUrl
    ? JSON.stringify({ peerId: params.get('peerId'), url: whiteUrl, token: whiteToken, white: true })

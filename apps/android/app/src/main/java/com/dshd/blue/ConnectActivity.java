@@ -160,14 +160,25 @@ public class ConnectActivity extends Activity {
         String code = whiteCodeInput.getText().toString().trim();
         if (host.isEmpty()) { whiteHostInput.setError("输入 White 地址"); return; }
         if (code.isEmpty()) { whiteCodeInput.setError("输入连接码"); return; }
-        String peerId = normalizePeerId(code);
+        // 连接码支持两种格式:
+        //   1) 纯连接码: peerId (如 xp645bz8) — token 来自扫码 whiteAccessToken
+        //   2) 内嵌 token: peerId:token (如 xp645bz8:wt-xxxx) — 手输路径也能通过严格校验
+        String peerRaw = code;
+        String embeddedToken = null;
+        int colon = code.indexOf(':');
+        if (colon != -1) {
+            peerRaw = code.substring(0, colon);
+            embeddedToken = code.substring(colon + 1).trim();
+        }
+        String peerId = normalizePeerId(peerRaw);
         prefs.edit().putString("white_host", host).putString("white_code", code).apply();
 
         // 解析 White 地址 → host:port（透明 TCP 转发目标）
         String[] hp = parseHostPort(host);
         final String fHost = hp[0];
         final int fPort = Integer.parseInt(hp[1]);
-        final String accessToken = whiteAccessToken; // 扫码得到的账号令牌，无则 null
+        // token 优先级: 连接码内嵌 token > 扫码得到的 token (手输连接码也能通过严格校验)
+        final String accessToken = (embeddedToken != null && !embeddedToken.isEmpty()) ? embeddedToken : whiteAccessToken;
 
         whiteBtn.setEnabled(false);
         statusText.setText("White 连接 " + peerId + " …");
@@ -186,7 +197,10 @@ public class ConnectActivity extends Activity {
             statusText.setText("White 二维码缺少 peerId/url");
             return;
         }
-        if (!peerId.isEmpty()) whiteCodeInput.setText(peerId); // 保留大小写，connectWhite 时归一
+        // 连接码 = 完整凭据 (peerId:token), 扫码和手输统一走 connectWhite 解析
+        if (!peerId.isEmpty()) {
+            whiteCodeInput.setText(token.isEmpty() ? peerId : peerId + ":" + token);
+        }
         if (!url.isEmpty()) {
             String[] hp = parseHostPort(url);
             whiteHostInput.setText(hp[0] + ":" + hp[1]);
@@ -242,7 +256,8 @@ public class ConnectActivity extends Activity {
         intent.putExtra("white_host", whiteHost);
         intent.putExtra("white_port", whitePort);
         intent.putExtra("peer_id", peerId);
-        intent.putExtra("target_port", whitePort);
+        // target_port = 电脑 DSH 端口 (透明隧道端到端一致, 电脑 DSH 固定 3080; 不是 White 端口!)
+        intent.putExtra("target_port", 3080);
         intent.putExtra("second_peer_id", "dsh-mobbox");
         if (token != null) intent.putExtra("access_token", token);
         startActivity(intent);
@@ -254,6 +269,7 @@ public class ConnectActivity extends Activity {
         if (requestCode == REQ_SCAN && resultCode == RESULT_OK && data != null) {
             String result = data.getStringExtra("SCAN_RESULT");
             if (result != null) {
+                android.util.Log.d("ConnectAct", "扫码结果: [" + result + "] len=" + result.length());
                 // 二维码可能是 http://IP:PORT、dsh-XXXX 或 {"url":"...","peerId":"...","token":"..."}
                 if (result.startsWith("http://") || result.startsWith("https://")) {
                     try {
@@ -316,7 +332,8 @@ public class ConnectActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        LocalProxyServer.stopActive();
+        // 注意: 不能在这里 stopActive()! LocalProxyServer 是静态单例, ConnectActivity finish()
+        // 时会停掉 MinimalProxyActivity 刚创建的代理 → 白屏。代理归 MinimalProxyActivity 管理。
         if (bridgeManager != null) bridgeManager.disconnect();
     }
 }

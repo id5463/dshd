@@ -440,7 +440,10 @@ function startWhiteTunnelIfConfigured() {
     const commonEnv = {
       ...process.env,
       WHITE_HOST: cfg.host,
-      WHITE_TUNNEL_PORT: String(cfg.port || 8085),
+      WHITE_TUNNEL_PORT: String(cfg.port || 8085),      // 第一信道 数据
+      WHITE_FILEBOX_PORT: String(cfg.fileboxPort || 8086), // 第二信道 文件盒
+      WHITE_HEART_PORT: String(cfg.heartPort || 8087),  // 第三信道 心跳
+      WHITE_PUBLIC_PORT: String(cfg.publicPort || 3209),// 第一信道 手机口 (二维码用)
       WHITE_TUNNEL_TOKEN: cfg.token,
       WHITE_ACCESS_TOKEN: accessToken,
     }

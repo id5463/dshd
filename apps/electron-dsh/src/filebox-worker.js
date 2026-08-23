@@ -13,8 +13,9 @@ const fs = require('fs');
 const path = require('path');
 
 const WHITE_HOST = process.env.WHITE_HOST || '111.229.224.168';
-const TUNNEL_PORT = parseInt(process.env.WHITE_TUNNEL_PORT || '8085', 10);
+const TUNNEL_PORT = parseInt(process.env.WHITE_FILEBOX_PORT || '8086', 10); // 第二信道 文件盒
 const TOKEN = process.env.WHITE_TUNNEL_TOKEN || 'dshd-white-tun-2026';
+const ACCESS_TOKEN = process.env.WHITE_ACCESS_TOKEN || null; // Red 动态 token
 const PEER = process.env.PEER_ID || 'dsh-mobbox';
 const DSH_API = process.env.DSH_API || 'http://127.0.0.1:3080/api/';
 const FILEBOX = '.filebox';
@@ -39,12 +40,9 @@ function frame(type, connId, payload) {
 
 function connect() {
   sock.connect(TUNNEL_PORT, WHITE_HOST, () => {
-    log(`连接 White 隧道 ${WHITE_HOST}:${TUNNEL_PORT}, 注册 ${PEER}`);
-    const accessToken = process.env.WHITE_ACCESS_TOKEN || null;
-    const regLine = accessToken
-      ? `REGISTER ${PEER} ${TOKEN} ${accessToken}\r\n`
-      : `REGISTER ${PEER} ${TOKEN}\r\n`;
-    sock.write(regLine);
+    const tok = ACCESS_TOKEN ? ' ' + ACCESS_TOKEN : '';
+    log(`连接 White 隧道 ${WHITE_HOST}:${TUNNEL_PORT}, 注册 ${PEER}${tok ? ' (带token)' : ''}`);
+    sock.write(`REGISTER ${PEER}${tok}\r\n`);
   });
 }
 
@@ -55,7 +53,12 @@ sock.on('data', (chunk) => {
     if (idx === -1) return;
     const line = authBuf.slice(0, idx).toString('utf8').trim();
     if (line === 'OK') { authed = true; log('注册成功'); }
-    else { log('注册被拒: ' + line); process.exit(1); }
+    else {
+      // 注册被拒不自杀 (否则 Red 拉起→又被拒→又自杀 = 死循环); 销毁 socket 触发 5s 重连
+      log('注册被拒: ' + line + ', 5s 后重连');
+      try { sock.destroy(); } catch (e) {}
+      return;
+    }
     const rest = authBuf.slice(idx + 1);
     authBuf = Buffer.alloc(0);
     if (rest.length) processFrames(rest);

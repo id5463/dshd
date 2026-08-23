@@ -122,6 +122,7 @@ public class LocalProxyServer {
                     pool.submit(() -> handleClient(client));
                 } catch (IOException e) {
                     if (running) Log.e(TAG, "accept error: " + e.getMessage());
+                    else Log.d(TAG, "accept 停止 (running=false)");
                 }
             }
         } catch (IOException e) {
@@ -148,7 +149,7 @@ public class LocalProxyServer {
             upstream = new Socket();
             upstream.setTcpNoDelay(true);
             upstream.connect(new InetSocketAddress(config.targetHost, config.targetPort), 5000);
-            // White 隧道模式: 先发路由行 "PEER <peerId>\r\n" (带 accessToken 时 "PEER <peerId> <token>\r\n"), 之后字节流透传
+            // White 隧道模式: 先发路由行 "PEER <peerId> <token>\r\n" (严格 token 校验: 多用户共享服务器, 手机必须带与电脑注册一致的 token), 之后字节流透传
             if (config.routePeerId != null) {
                 String peerLine = (config.accessToken != null && !config.accessToken.isEmpty())
                         ? "PEER " + config.routePeerId + " " + config.accessToken + "\r\n"
@@ -167,21 +168,25 @@ public class LocalProxyServer {
     }
 
     private void pipe(Socket a, Socket b) {
-        pool.submit(() -> copyStream(a, b));
-        copyStream(b, a);
+        pool.submit(() -> copyStream(a, b, "WebView→White"));
+        copyStream(b, a, "White→WebView");
     }
 
-    private void copyStream(Socket from, Socket to) {
+    private void copyStream(Socket from, Socket to, String dir) {
         try {
             InputStream in = from.getInputStream();
             OutputStream out = to.getOutputStream();
             byte[] buf = new byte[8192];
             int n;
+            long total = 0;
             while (running && (n = in.read(buf)) != -1) {
                 out.write(buf, 0, n);
                 out.flush();
+                total += n;
             }
-        } catch (IOException ignored) {
+            Log.d(TAG, dir + " 结束: 共转发 " + total + "B");
+        } catch (IOException e) {
+            Log.e(TAG, dir + " 异常: " + e.getMessage());
         }
     }
 
@@ -261,6 +266,7 @@ public class LocalProxyServer {
     }
 
     private void stop() {
+        Log.d(TAG, "stop() 被调用! running=" + running + " serverSocket=" + (serverSocket != null));
         running = false;
         closeQuietly(serverSocket);
         if (pool != null) {

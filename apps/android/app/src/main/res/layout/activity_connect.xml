@@ -64,7 +64,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="48dp"
                 android:layout_marginTop="8dp"
-                android:hint="连接码（如 xp645bz8）"
+                android:hint="连接码（含 token，如 xp645bz8:wt-xxxx）"
                 android:inputType="text"
                 android:textSize="16sp"
                 android:textColor="#e0e0e0"
